@@ -22,7 +22,7 @@
 | `src/PriceService.php` | 股價（Yahoo Finance 公開報價，快取在 `stock_prices` 表，自動建立） |
 | `src/SpendingService.php` | 讀記帳表並快取在 `sheet_cache` 表（自動建立） |
 | `assets/` | 樣式（深色）、圖示、Chart.js |
-| `scripts/` | 命令列工具（產生密碼雜湊、搬移舊加密貨幣資料）、`sheets_export.gs`（貼到記帳表的 Apps Script） |
+| `scripts/` | 命令列工具（產生密碼雜湊、搬移舊加密貨幣資料）、`daily_update.php`（排程：每天重抓股價、更新持股市值）、`sheets_export.gs`（貼到記帳表的 Apps Script） |
 | `sql/` | `cleanup_keep_owner.sql`：只留自己的資料、刪除其他使用者 |
 
 ## 設定
@@ -67,6 +67,16 @@ location ~ ^/(src|scripts|sql)/ { deny all; }
 ## 股票用股數記錄
 
 股票、債券、其他投資類型的帳戶可以勾「用股數計算」，填代號和股數（成本總額選填）。網站每 4 小時抓一次股價，自動算市值並記一筆當天的快照。台股填 `2330`、`0050`（幣別台幣），日股填 `7203`（日圓），美股填 `AAPL`（美元）。抓不到股價時沿用上次的市值。
+
+## 每日更新（排程）
+
+股價只有在有人打開網頁時才會更新。要讓淨值趨勢每天都有紀錄，在 cPanel「Cron Jobs」加一筆排程：
+
+```
+0 14 * * *  /usr/bin/php /home/帳號/public_html/scripts/daily_update.php
+```
+
+腳本會強制重抓所有持股的股價，市值有變動就記一筆當天快照；現金、房產這類不會自己變動的帳戶不動。想看結果可以手動執行 `php scripts/daily_update.php -v`。沒有問題時腳本什麼都不印；有持股抓不到最新股價（或超過 26 小時沒更新成功）時會印出訊息，cPanel 會把輸出寄到你的信箱，所以**不要**在指令後面加 `> /dev/null 2>&1`。
 
 ## 主幣別
 

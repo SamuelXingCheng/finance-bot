@@ -330,7 +330,7 @@ class AssetService {
     }
 
 
-    public function getAccounts(int $userId): array {
+    public function getAccounts(int $userId, bool $forcePrices = false): array {
         $sql = "SELECT name, type, balance, currency_unit, last_updated_at, symbol, quantity, cost_basis
                 FROM accounts 
                 WHERE user_id = :userId 
@@ -349,7 +349,7 @@ class AssetService {
         // 用股數記錄的帳戶：依最新股價重算市值；市值變了就寫入今天的快照，淨值趨勢才會跟著股價動
         $items = [];
         foreach ($rows as $r) if (self::isHolding($r)) $items[] = [$r['symbol'], $r['currency_unit']];
-        $prices = $items ? (new PriceService())->getPrices($items) : [];
+        $prices = $items ? (new PriceService())->getPrices($items, $forcePrices) : [];
 
         foreach ($rows as &$row) {
             $row['symbol'] = (string)($row['symbol'] ?? '');
