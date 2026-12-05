@@ -89,7 +89,7 @@ class SpendingService {
         foreach ((array)($data['rows'] ?? []) as $r) {
             if (!is_array($r) || count($r) < 9 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$r[1])) continue;
             $rows[] = [(string)$r[0], (string)$r[1], (string)$r[2], (string)$r[3], (string)$r[4],
-                       (string)$r[5], (string)$r[6], (string)$r[7], (int)$r[8]];
+                       (string)$r[5], (string)$r[6], (string)$r[7], (int)$r[8], trim((string)($r[9] ?? ''))];
         }
         // 品項明細（選用）：[交易ID, 品項名稱, 子分類, 實付金額, 折扣, 牌價, 外稅分攤]
         $items = [];

@@ -35,13 +35,6 @@ const FIXED_SUBS = ['房租', '水電瓦斯', '國民健康保險稅', '手機',
 const NON_DAILY_CATS = ['返台相關'];
 const NON_DAILY_SUBS = ['房租', '旅行', '壽險'];
 
-// 旅行：from/to 是旅行日期（這段期間的花費都算進去，房租、保費、機票除外），
-// keys 是預訂時就先付掉的項目（店家或摘要含這些字就算進來，不管刷卡日），同一天的國外交易手續費會一起算。
-const TRIPS = [
-    ['name' => '川越＋輕井澤', 'from' => '2026-11-05', 'to' => '2026-11-07', 'keys' => ['R House', 'Compass Duo']],
-    ['name' => '湯澤', 'from' => '2027-02-10', 'to' => '2027-02-13', 'keys' => ['湯澤']],
-];
-
 page_header('消費');
 ?>
     <nav class="subtabs"><a href="spending_overview.php">總覽</a><a href="spending.php" class="active">每月</a></nav>
@@ -154,7 +147,7 @@ if (!$rows): ?>
     </section>
 
     <section class="card">
-      <div class="card-head"><h3>旅行</h3><span class="muted small">每趟旅行的總花費</span></div>
+      <div class="card-head"><h3>專案</h3><span class="muted small">旅行等，到總覽頁可看全部專案</span></div>
       <div id="trips"></div>
     </section>
 
@@ -189,7 +182,6 @@ if (!$rows): ?>
     // rows: [id, date, store, item, category, subcategory, payment, source, jpy]
     var allRows = <?= json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
     var NON_DAILY_CATS = <?= json_encode(NON_DAILY_CATS, JSON_UNESCAPED_UNICODE) ?>, NON_DAILY_SUBS = <?= json_encode(NON_DAILY_SUBS, JSON_UNESCAPED_UNICODE) ?>;
-    var TRIPS = <?= json_encode(TRIPS, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
     var isDaily = function (r) { return NON_DAILY_CATS.indexOf(r[4]) < 0 && NON_DAILY_SUBS.indexOf(r[5]) < 0; };
     var params = new URLSearchParams(location.search);
     var dailyOnly = params.get('d') === '1';
@@ -500,9 +492,9 @@ if (!$rows): ?>
       $('cycle-more').hidden = list.length <= cycleShown;
     }
 
-    // ---- 育兒：交易子分類是育兒，或品項子分類是育兒 ----
+    // ---- 育兒：交易子分類或專案是育兒，或品項子分類是育兒 ----
     function renderKids(m) {
-      var kidRows = allRows.filter(function (r) { return r[5] === '育兒'; });
+      var kidRows = allRows.filter(function (r) { return r[5] === '育兒' || r[9] === '育兒'; });
       var kidTx = {}; kidRows.forEach(function (r) { kidTx[r[0]] = 1; });
       var kidItems = flat.filter(function (i) { return i.sub === '育兒' || kidTx[i.t[0]]; });
       // 每月合計：育兒交易全額＋其他交易裡的育兒品項
@@ -525,39 +517,25 @@ if (!$rows): ?>
         '<li class="muted small">這個月沒有育兒花費</li>';
     }
 
-    // ---- 旅行：旅行期間的花費＋預先付掉的住宿等 ----
+    // ---- 專案（旅行等）：記帳表「專案」欄；育兒有自己的卡片，這裡不重複 ----
     function renderTrips() {
-      var used = {};
-      var out = TRIPS.map(function (tr) {
-        var keyRows = allRows.filter(function (r) { return tr.keys.some(function (k) { return (r[2] + ' ' + r[3]).indexOf(k) >= 0; }); });
-        var keyDates = {}; keyRows.forEach(function (r) { keyDates[r[1]] = 1; });
-        var list = allRows.filter(function (r) {
-          if (keyRows.indexOf(r) >= 0) return true;
-          if (r[5] === '手續費' && keyDates[r[1]]) return true;   // 預訂當天的國外交易手續費
-          return r[1] >= tr.from && r[1] <= tr.to && FIXED.indexOf(r[5]) < 0 && (isDaily(r) || r[5] === '旅行');
-        });
-        list.forEach(function (r) { used[r[0]] = 1; });
-        var by = {};
-        list.forEach(function (r) { var k = r[5] === '旅行' || keyRows.indexOf(r) >= 0 ? '住宿／行程' : r[4]; by[k] = (by[k] || 0) + r[8]; });
-        var total = list.reduce(function (s, r) { return s + r[8]; }, 0);
-        return { tr: tr, list: list, by: by, total: total };
-      });
-      var loose = allRows.filter(function (r) { return r[5] === '旅行' && !used[r[0]]; });
-      var nd = new Date(), today = nd.getFullYear() + '-' + ('0' + (nd.getMonth() + 1)).slice(-2) + '-' + ('0' + nd.getDate()).slice(-2);
-      var html = out.map(function (x) {
-        var nights = Math.round((new Date(x.tr.to) - new Date(x.tr.from)) / 86400000);
-        var cats = Object.keys(x.by).sort(function (a, b) { return x.by[b] - x.by[a]; });
-        return '<div class="trip"><div class="rank-row"><span class="rank-name"><strong>' + esc(x.tr.name) + '</strong>' + (x.tr.from > today ? ' <span class="tag">還沒出發</span>' : '') + '</span><strong>' + yen(x.total) + '</strong></div>' +
-          '<div class="muted small">' + esc(x.tr.from.replace(/-/g, '/')) + '–' + esc(x.tr.to.slice(5).replace('-', '/')) + '・' + nights + ' 晚' + (nights ? '・每晚約 ' + yen(x.total / nights) : '') + '・' + x.list.length + ' 筆</div>' +
-          '<div class="stack trip-stack">' + cats.map(function (c) { return '<div class="stack-seg" style="flex-grow:' + Math.max(x.by[c], 0) + ';background:' + (c === '住宿／行程' ? '#4cb8c4' : color(c)) + '" title="' + esc(c + '：' + yen(x.by[c])) + '"></div>'; }).join('') + '</div>' +
-          '<div class="muted small">' + cats.map(function (c) { return esc(c) + ' ' + yen(x.by[c]); }).join('・') + '</div></div>';
+      var by = {};
+      allRows.forEach(function (r) { if (r[9] && r[9] !== '育兒') (by[r[9]] = by[r[9]] || []).push(r); });
+      var names = Object.keys(by).sort(function (a, b) { return sum2(by[b]) - sum2(by[a]); });
+      function sum2(l) { return l.reduce(function (s, r) { return s + r[8]; }, 0); }
+      var html = names.map(function (n) {
+        var l = by[n], ds = l.map(function (r) { return r[1]; }).sort(), cats = {};
+        l.forEach(function (r) { cats[r[4]] = (cats[r[4]] || 0) + r[8]; });
+        var cn = Object.keys(cats).sort(function (a, b) { return cats[b] - cats[a]; });
+        return '<div class="trip"><div class="rank-row"><span class="rank-name"><strong>' + esc(n) + '</strong></span><strong>' + yen(sum2(l)) + '</strong></div>' +
+          '<div class="muted small">' + esc(ds[0].slice(5).replace('-', '/')) + (ds[ds.length - 1] !== ds[0] ? '–' + esc(ds[ds.length - 1].slice(5).replace('-', '/')) : '') + '・' + l.length + ' 筆</div>' +
+          '<div class="stack trip-stack">' + cn.map(function (c) { return '<div class="stack-seg" style="flex-grow:' + Math.max(cats[c], 0) + ';background:' + color(c) + '" title="' + esc(c + '：' + yen(cats[c])) + '"></div>'; }).join('') + '</div>' +
+          '<div class="muted small">' + cn.map(function (c) { return esc(c) + ' ' + yen(cats[c]); }).join('・') + '</div></div>';
       }).join('');
-      if (loose.length) {
-        html += '<div class="trip-loose muted small">還沒歸到哪一趟的旅行花費：' + loose.map(function (r) { return esc(r[1].slice(5).replace('-', '/') + ' ' + r[2] + ' ' + yen(r[8])); }).join('、') + '</div>';
-      }
-      $('trips').innerHTML = html || '<p class="muted small">還沒有設定旅行。在 spending.php 上方的 TRIPS 加一筆就會出現。</p>';
+      var loose = allRows.filter(function (r) { return r[5] === '旅行' && !r[9]; });
+      if (loose.length) html += '<div class="trip-loose muted small">子分類是旅行、但還沒填專案：' + loose.map(function (r) { return esc(r[1].slice(5).replace('-', '/') + ' ' + r[2] + ' ' + yen(r[8])); }).join('、') + '</div>';
+      $('trips').innerHTML = html || '<p class="muted small">還沒有專案。在記帳表「交易」分頁的「專案」欄填名稱就會出現。</p>';
     }
-
 
     // ---- 分析區塊 ----
     function renderSubs(mRows) {

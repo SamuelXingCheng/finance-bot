@@ -10,7 +10,10 @@ $svc = new SpendingService();
 $t0 = microtime(true);
 $data = $svc->isConfigured() ? $svc->get() : ['rows' => [], 'items' => [], 'age' => null, 'error' => null];
 $stats = new SpendingStats($data['rows'], $data['items']);
-$payload = $data['rows'] ? ['all' => $stats->build(false), 'daily' => $stats->build(true)] : null;
+$payload = $data['rows'] ? [
+    'modes' => ['n' => $stats->build(false), 'd' => $stats->build(true), 'p' => $stats->build(false, true), 'dp' => $stats->build(true, true)],
+    'projects' => $stats->projects(),
+] : null;
 $hh = $stats->household();
 $aiReady = (new GeminiService())->isConfigured();
 $chat = $_SESSION['spend_chat'] ?? [];
@@ -43,6 +46,7 @@ if (!$payload): ?>
         <div><span class="muted">最高／最低月</span><strong id="o-range">—</strong></div>
       </div>
       <label class="toggle"><input type="checkbox" id="daily"> 只看日常開銷 <span class="muted small">（不含房租、機票、旅行、保費）</span></label>
+      <label class="toggle"><input type="checkbox" id="noproj"> 不含專案支出 <span class="muted small">（把記帳表「專案」欄有填的交易分出去）</span></label>
     </section>
 
     <section class="card">
@@ -54,6 +58,12 @@ if (!$payload): ?>
       <div class="card-head"><h3>各分類逐月</h3><span class="muted small">點分類看子分類</span></div>
       <div class="ov-scroll"><table class="ov-table" id="o-table"></table></div>
       <p class="muted small ov-foot">平均、中位數、標準差只用完整月份計算。<span class="cell-hi">紅字</span>＝比平常高（超過平均＋半個標準差），<span class="cell-lo">綠字</span>＝比平常低。波動＝標準差÷平均，越大代表每月差越多。</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3>專案</h3><span class="muted small">記帳表「專案」欄，不受上面開關影響</span></div>
+      <ul class="proj-list" id="o-proj"></ul>
+      <p class="muted small ov-foot">專案是另一種標籤，不改變分類：專案裡的支出仍然算在上面的分類和總額裡，只是可以單獨看。要新增專案，在記帳表「交易」分頁最右邊的「專案」欄填名稱，同一個專案用同一個名字，再按「更新記帳表資料」。</p>
     </section>
 
     <section class="card">
@@ -112,7 +122,9 @@ if (!$payload): ?>
     var $ = function (id) { return document.getElementById(id); };
     var mLabel = function (m) { return +m.slice(5) + '月'; };
     var params = new URLSearchParams(location.search);
-    var mode = params.get('d') === '1' ? 'daily' : 'all';
+    var flags = { d: params.get('d') === '1', p: params.get('p') === '1' };
+    var modeKey = function () { return (flags.d ? 'd' : '') + (flags.p ? 'p' : '') || 'n'; };
+    var openProj = {};
     var openCat = {};
 
     var css = getComputedStyle(document.documentElement);
@@ -147,8 +159,8 @@ if (!$payload): ?>
     }
 
     function render() {
-      var d = D[mode], st = d.total.stat, full = d.full;
-      $('o-label').textContent = mode === 'daily' ? '每月平均日常開銷' : '每月平均支出';
+      var d = D.modes[modeKey()], st = d.total.stat, full = d.full;
+      $('o-label').textContent = (flags.d ? '每月平均日常開銷' : '每月平均支出') + (flags.p ? '（不含專案）' : '');
       $('o-mean').textContent = st.n ? yen(st.mean) : '—';
       var partial = d.months.filter(function (m) { return full.indexOf(m) < 0; });
       $('o-basis').textContent = full.length ? '依 ' + full.length + ' 個完整月份（' + full.map(mLabel).join('、') + '）計算' + (partial.length ? '；' + partial.map(mLabel).join('、') + '還沒結束或資料不完整，不列入' : '') : '還沒有完整的月份';
@@ -209,13 +221,43 @@ if (!$payload): ?>
       var b = e.target.closest('.cat-btn'); if (!b) return;
       openCat[b.dataset.cat] = !openCat[b.dataset.cat]; render();
     });
-    var box = $('daily');
-    box.checked = mode === 'daily';
-    box.addEventListener('change', function () {
-      mode = box.checked ? 'daily' : 'all';
-      try { var u = new URL(location.href); box.checked ? u.searchParams.set('d', '1') : u.searchParams.delete('d'); history.replaceState(null, '', u); } catch (e) {}
-      render();
+    [['daily', 'd'], ['noproj', 'p']].forEach(function (x) {
+      var box = $(x[0]);
+      box.checked = flags[x[1]];
+      box.addEventListener('change', function () {
+        flags[x[1]] = box.checked;
+        try { var u = new URL(location.href); box.checked ? u.searchParams.set(x[1], '1') : u.searchParams.delete(x[1]); history.replaceState(null, '', u); } catch (e) {}
+        render();
+      });
     });
+
+    // ---- 專案 ----
+    function renderProjects() {
+      var P = D.projects, el = $('o-proj');
+      if (!P.list.length) { el.innerHTML = '<li class="muted small">還沒有專案。在記帳表「交易」分頁的「專案」欄填名稱就會出現。</li>'; return; }
+      var mx = P.list[0].total || 1;
+      el.innerHTML = P.list.map(function (o) {
+        var cats = Object.keys(o.cats);
+        var meta = (o.ongoing
+          ? o.n + ' 筆・' + o.first.slice(0, 7).replace('-', '/') + ' 起・' + (o.avg_month !== null ? '完整月份平均每月 ' + yen(o.avg_month) : '')
+          : o.n + ' 筆・' + o.first.slice(5).replace('-', '/') + (o.last !== o.first ? '–' + o.last.slice(5).replace('-', '/') : '')) + '・占全部支出 ' + (o.share * 100).toFixed(1) + '%';
+        var isOpen = !!openProj[o.name];
+        var bars = o.ongoing ? '<div class="proj-months">' + D.modes.n.months.map(function (m) {
+          var v = o.months[m] || 0, mm = Math.max.apply(null, Object.keys(o.months).map(function (k) { return o.months[k]; })) || 1;
+          return '<div class="km" title="' + esc(m + '：' + yen(v)) + '"><div class="km-bar"><span style="height:' + (v / mm * 100).toFixed(1) + '%"></span></div><div class="km-v">' + (v >= 10000 ? (v / 10000).toFixed(1) + '萬' : Math.round(v).toLocaleString('ja-JP')) + '</div><div class="muted small">' + (+m.slice(5)) + '月</div></div>';
+        }).join('') + '</div>' : '';
+        return '<li class="proj"><button type="button" class="proj-head" data-proj="' + esc(o.name) + '" aria-expanded="' + isOpen + '"><span class="rank-name"><strong>' + esc(o.name) + '</strong></span><strong>' + yen(o.total) + '</strong></button>' +
+          '<div class="muted small">' + meta + '</div>' +
+          '<div class="stack proj-stack">' + cats.map(function (c) { return '<div class="stack-seg" style="flex-grow:' + Math.max(o.cats[c], 0) + ';background:' + color(c) + '" title="' + esc(c + '：' + yen(o.cats[c])) + '"></div>'; }).join('') + '</div>' +
+          '<div class="muted small">' + cats.map(function (c) { return esc(c) + ' ' + yen(o.cats[c]); }).join('・') + '</div>' + bars +
+          (isOpen ? '<ul class="tx-items proj-tx">' + o.tx.map(function (t) { return '<li><span class="ti-name"><span class="muted small">' + esc(t[0].slice(5).replace('-', '/')) + '</span> ' + esc(t[1]) + '<span class="muted small ti-sub">' + esc(t[2]) + '</span></span><span class="ti-amt">' + yen(t[3]) + '</span></li>'; }).join('') + '</ul>' : '') + '</li>';
+      }).join('');
+    }
+    $('o-proj').addEventListener('click', function (e) {
+      var b = e.target.closest('.proj-head'); if (!b) return;
+      openProj[b.dataset.proj] = !openProj[b.dataset.proj]; renderProjects();
+    });
+    renderProjects();
     render();
 
     // ---- AI 問答 ----
