@@ -1,8 +1,12 @@
 <?php
 // src/ExchangeRateService.php
 // 所有幣別先換成 USD，再用 USD/TWD 換成台幣（主幣別維持 TWD）。
-// 法幣匯率：open.er-api.com（免金鑰），快取 12 小時；失敗時用下方靜態匯率。
-// 加密貨幣：CoinGecko，快取 10 分鐘。
+//
+// 為了讓每個頁面都很快：
+//  - 匯率存在資料庫 exchange_rates 表（法幣 12 小時、加密貨幣 10 分鐘內不重抓）
+//  - 過期才連外部網站：法幣 open.er-api.com 一次、加密貨幣 CoinGecko 一次（全部幣種一起查）
+//  - 外部網站連不上時，最多只等 3 秒，並且 10 分鐘內不再重試，期間改用舊匯率或備用匯率
+require_once __DIR__ . '/Database.php';
 
 class ExchangeRateService {
 
@@ -13,7 +17,7 @@ class ExchangeRateService {
 
     public const FIAT_CURRENCIES = ['TWD', 'USD', 'JPY', 'CNY', 'EUR', 'GBP', 'HKD', 'AUD', 'CAD', 'SGD', 'KRW'];
 
-    // 靜態 fallback（1 單位 = 多少 USD）
+    // 靜態備用匯率（1 單位 = 多少 USD）
     private const RATES_TO_USD = [
         'TWD' => 1 / 32.0, 'JPY' => 1 / 150.0, 'KRW' => 1 / 1400.0,
         'EUR' => 1.08, 'GBP' => 1.25, 'CAD' => 0.74, 'AUD' => 0.65,
@@ -21,37 +25,33 @@ class ExchangeRateService {
         'BTC' => 100000.0, 'ETH' => 3000.0, 'ADA' => 0.5, 'USDT' => 1.0, 'USDC' => 1.0,
     ];
 
-    private const FIAT_CACHE_TTL = 43200;   // 12 小時
-    private const CRYPTO_CACHE_TTL = 600;   // 10 分鐘
+    private const FIAT_TTL = 43200;     // 12 小時
+    private const CRYPTO_TTL = 600;     // 10 分鐘
+    private const RETRY_AFTER = 600;    // 查詢失敗後 10 分鐘內不再重試
 
-    private static ?array $fiatUsdTable = null; // 1 USD = X 幣
+    private static ?array $db = null;   // code => ['rate' => float, 'age' => seconds]
     private static array $memo = [];
+    private static bool $fiatChecked = false;
+    private static bool $cryptoChecked = false;
 
     public function getRateToUSD(string $fromCurrency): float {
-        $currency = strtoupper(trim($fromCurrency));
-        if ($currency === 'USD') return 1.0;
-        if (isset(self::$memo[$currency])) return self::$memo[$currency];
+        $c = strtoupper(trim($fromCurrency));
+        if ($c === 'USD') return 1.0;
+        if (isset(self::$memo[$c])) return self::$memo[$c];
 
-        $rate = null;
-        if (isset(self::COIN_ID_MAP[$currency])) {
-            $rate = $this->fetchCryptoUsd($currency);
+        $isCrypto = isset(self::COIN_ID_MAP[$c]);
+        if ($isCrypto) $this->refreshCryptoIfNeeded(); else $this->refreshFiatIfNeeded();
+
+        $rows = $this->load();
+        if (isset($rows[$c]) && $rows[$c]['rate'] > 0) {
+            $rate = $rows[$c]['rate'];
+        } elseif (isset(self::RATES_TO_USD[$c])) {
+            $rate = self::RATES_TO_USD[$c];
         } else {
-            $table = $this->getFiatTable();
-            if (isset($table[$currency]) && $table[$currency] > 0) {
-                $rate = 1.0 / (float)$table[$currency];
-            }
+            error_log("ExchangeRateService: Rate for {$c} not found. Counting as 0.");
+            $rate = 0.0; // 未知幣別不計入，避免把 1 單位當 1 美元
         }
-
-        if ($rate === null) {
-            if (isset(self::RATES_TO_USD[$currency])) {
-                $rate = self::RATES_TO_USD[$currency];
-            } else {
-                error_log("ExchangeRateService: Rate for {$currency} not found. Counting as 0.");
-                $rate = 0.0; // 未知幣別不計入，避免把 1 單位當 1 美元
-            }
-        }
-
-        return self::$memo[$currency] = $rate;
+        return self::$memo[$c] = $rate;
     }
 
     public function getUsdTwdRate(): float {
@@ -63,70 +63,107 @@ class ExchangeRateService {
         return in_array(strtoupper($currency), self::FIAT_CURRENCIES, true);
     }
 
-    // ---- 內部 ----
+    // ---- 資料庫快取 ----
 
-    private function getFiatTable(): array {
-        if (self::$fiatUsdTable !== null) return self::$fiatUsdTable;
-
-        $cached = $this->readCache('fiat_usd', self::FIAT_CACHE_TTL);
-        if ($cached !== null) return self::$fiatUsdTable = $cached;
-
-        $data = $this->httpGetJson('https://open.er-api.com/v6/latest/USD');
-        if (($data['result'] ?? '') === 'success' && is_array($data['rates'] ?? null)) {
-            $this->writeCache('fiat_usd', $data['rates']);
-            return self::$fiatUsdTable = $data['rates'];
-        }
-
-        error_log('ExchangeRateService: fiat rate API failed, using static fallback.');
-        return self::$fiatUsdTable = [];
+    private function pdo(): ?PDO {
+        try { return Database::getInstance()->getConnection(); } catch (Throwable $e) { return null; }
     }
 
-    private function fetchCryptoUsd(string $symbol): ?float {
-        $key = 'crypto_' . $symbol;
-        $cached = $this->readCache($key, self::CRYPTO_CACHE_TTL);
-        if ($cached !== null) return (float)$cached['usd'];
-
-        $coinId = self::COIN_ID_MAP[$symbol];
-        $url = "https://api.coingecko.com/api/v3/simple/price?ids={$coinId}&vs_currencies=usd";
-        $headers = [];
-        $apiKey = getenv('COINGECKO_API_KEY');
-        if ($apiKey) $headers[] = 'x-cg-demo-api-key: ' . $apiKey;
-
-        $data = $this->httpGetJson($url, $headers);
-        if (isset($data[$coinId]['usd'])) {
-            $usd = (float)$data[$coinId]['usd'];
-            $this->writeCache($key, ['usd' => $usd]);
-            return $usd;
+    private function load(): array {
+        if (self::$db !== null) return self::$db;
+        self::$db = [];
+        if ($pdo = $this->pdo()) {
+            try {
+                $q = $pdo->query("SELECT currency_code, rate_to_usd, TIMESTAMPDIFF(SECOND, updated_at, NOW()) AS age FROM exchange_rates");
+                foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    self::$db[strtoupper($r['currency_code'])] = ['rate' => (float)$r['rate_to_usd'], 'age' => (int)$r['age']];
+                }
+            } catch (Throwable $e) {
+                error_log('ExchangeRateService: cannot read exchange_rates: ' . $e->getMessage());
+            }
         }
-        error_log("ExchangeRateService: CoinGecko failed for {$symbol}, using static fallback.");
-        return null;
+        return self::$db;
+    }
+
+    private function save(array $rates): void {
+        if (!$rates || !($pdo = $this->pdo())) return;
+        try {
+            $st = $pdo->prepare("INSERT INTO exchange_rates (currency_code, rate_to_usd, updated_at) VALUES (?, ?, NOW())
+                                 ON DUPLICATE KEY UPDATE rate_to_usd = VALUES(rate_to_usd), updated_at = NOW()");
+            foreach ($rates as $code => $rate) $st->execute([$code, $rate]);
+            foreach ($rates as $code => $rate) self::$db[$code] = ['rate' => (float)$rate, 'age' => 0];
+        } catch (Throwable $e) {
+            error_log('ExchangeRateService: cannot write exchange_rates: ' . $e->getMessage());
+        }
+    }
+
+    /** 記下「剛剛試過了」，失敗時 10 分鐘內不再重試 */
+    private function markTried(string $marker): void {
+        $this->save([$marker => 1.0]);
+    }
+
+    private function isFresh(array $codes, int $ttl, string $marker): bool {
+        $rows = $this->load();
+        if (isset($rows[$marker]) && $rows[$marker]['age'] < self::RETRY_AFTER) return true; // 剛試過
+        foreach ($codes as $c) {
+            if (!isset($rows[$c]) || $rows[$c]['age'] >= $ttl) return false;
+        }
+        return true;
+    }
+
+    // ---- 法幣 ----
+
+    private function refreshFiatIfNeeded(): void {
+        if (self::$fiatChecked) return;
+        self::$fiatChecked = true;
+        if ($this->isFresh(array_diff(self::FIAT_CURRENCIES, ['USD']), self::FIAT_TTL, '_TRYFIAT')) return;
+
+        $this->markTried('_TRYFIAT');
+        $data = $this->httpGetJson('https://open.er-api.com/v6/latest/USD');
+        if (($data['result'] ?? '') !== 'success' || !is_array($data['rates'] ?? null)) {
+            error_log('ExchangeRateService: fiat rate API failed, using stored/static rates.');
+            return;
+        }
+        $out = [];
+        foreach (self::FIAT_CURRENCIES as $c) {
+            if ($c !== 'USD' && !empty($data['rates'][$c]) && $data['rates'][$c] > 0) $out[$c] = 1.0 / (float)$data['rates'][$c];
+        }
+        $this->save($out);
+        self::$memo = [];
+    }
+
+    // ---- 加密貨幣（一次查全部） ----
+
+    private function refreshCryptoIfNeeded(): void {
+        if (self::$cryptoChecked) return;
+        self::$cryptoChecked = true;
+        if ($this->isFresh(array_keys(self::COIN_ID_MAP), self::CRYPTO_TTL, '_TRYCRYPT')) return;
+
+        $this->markTried('_TRYCRYPT');
+        $url = 'https://api.coingecko.com/api/v3/simple/price?vs_currencies=usd&ids=' . implode(',', self::COIN_ID_MAP);
+        $headers = [];
+        if ($apiKey = getenv('COINGECKO_API_KEY')) $headers[] = 'x-cg-demo-api-key: ' . $apiKey;
+        $data = $this->httpGetJson($url, $headers);
+        $out = [];
+        foreach (self::COIN_ID_MAP as $sym => $id) {
+            if (isset($data[$id]['usd'])) $out[$sym] = (float)$data[$id]['usd'];
+        }
+        if (!$out) { error_log('ExchangeRateService: CoinGecko failed, using stored/static rates.'); return; }
+        $this->save($out);
+        self::$memo = [];
     }
 
     private function httpGetJson(string $url, array $headers = []): ?array {
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 5,
+            CURLOPT_CONNECTTIMEOUT => 2,
+            CURLOPT_TIMEOUT => 3,
             CURLOPT_HTTPHEADER => $headers,
         ]);
         $response = curl_exec($ch);
         curl_close($ch);
         $data = json_decode((string)$response, true);
         return is_array($data) ? $data : null;
-    }
-
-    private function cachePath(string $key): string {
-        return sys_get_temp_dir() . '/finance_rate_' . preg_replace('/[^a-z0-9_]/i', '', $key) . '.json';
-    }
-
-    private function readCache(string $key, int $ttl): ?array {
-        $path = $this->cachePath($key);
-        if (!is_file($path) || (time() - filemtime($path)) > $ttl) return null;
-        $data = json_decode((string)file_get_contents($path), true);
-        return is_array($data) ? $data : null;
-    }
-
-    private function writeCache(string $key, array $data): void {
-        @file_put_contents($this->cachePath($key), json_encode($data), LOCK_EX);
     }
 }
