@@ -21,6 +21,8 @@
 | `src/GeminiService.php` | AI 資產健檢（選用） |
 | `src/PriceService.php` | 股價（Yahoo Finance 公開報價，快取在 `stock_prices` 表，自動建立） |
 | `src/SpendingService.php` | 讀記帳表並快取在 `sheet_cache` 表（自動建立） |
+| `cashflow.php`、`src/Cashflow.php` | 現金流：固定收支表的收入（開始月／結束月／確定度）＋持股配息 − 支出 − 貸款利息，推估淨值走勢 |
+| `src/YieldService.php` | 持股過去 12 個月配息與過去股價年增率（Yahoo Finance，快取在 `stock_yields` 表，自動建立） |
 | `assets/` | 樣式（深色）、圖示、Chart.js |
 | `scripts/` | 命令列工具（產生密碼雜湊、搬移舊加密貨幣資料）、`daily_update.php`（排程：每天重抓股價、更新持股市值）、`sheets_export.gs`（貼到記帳表的 Apps Script） |
 | `sql/` | `cleanup_keep_owner.sql`：只留自己的資料、刪除其他使用者 |

@@ -443,6 +443,57 @@ class AssetService {
         ];
     }
 
+    /**
+     * 負債帳戶的利率與每月還款（loan_terms 表，自動建立）。
+     * 回傳 "名稱|幣別" => ['rate' => 年利率（%）, 'payment' => 每月還款（帳戶幣別；0 代表只繳利息）]
+     */
+    public function getLoanTerms(int $userId): array {
+        try {
+            $this->ensureLoanTerms();
+            $st = $this->pdo->prepare("SELECT account_name, currency_unit, annual_rate, monthly_payment FROM loan_terms WHERE user_id = ?");
+            $st->execute([$userId]);
+            $out = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $out[$r['account_name'] . '|' . strtoupper($r['currency_unit'])] = ['rate' => (float)$r['annual_rate'], 'payment' => (float)$r['monthly_payment']];
+            }
+            return $out;
+        } catch (PDOException $e) {
+            error_log('getLoanTerms failed: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /** $rate 或 $payment 為 null 代表清除這個帳戶的設定 */
+    public function setLoanTerms(int $userId, string $name, string $currency, ?float $rate, ?float $payment): bool {
+        try {
+            $this->ensureLoanTerms();
+            if ($rate === null && $payment === null) {
+                return $this->pdo->prepare("DELETE FROM loan_terms WHERE user_id = ? AND account_name = ? AND currency_unit = ?")
+                    ->execute([$userId, $name, strtoupper($currency)]);
+            }
+            return $this->pdo->prepare("INSERT INTO loan_terms (user_id, account_name, currency_unit, annual_rate, monthly_payment) VALUES (?, ?, ?, ?, ?)
+                                        ON DUPLICATE KEY UPDATE annual_rate = VALUES(annual_rate), monthly_payment = VALUES(monthly_payment)")
+                ->execute([$userId, $name, strtoupper($currency), $rate ?? 0, $payment ?? 0]);
+        } catch (PDOException $e) {
+            error_log('setLoanTerms failed: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    private function ensureLoanTerms(): void {
+        static $done = false;
+        if ($done) return;
+        $this->pdo->exec("CREATE TABLE IF NOT EXISTS loan_terms (
+            user_id INT NOT NULL,
+            account_name VARCHAR(100) NOT NULL,
+            currency_unit VARCHAR(10) NOT NULL,
+            annual_rate DECIMAL(6,3) NOT NULL DEFAULT 0,
+            monthly_payment DECIMAL(20,2) NOT NULL DEFAULT 0,
+            PRIMARY KEY (user_id, account_name, currency_unit)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $done = true;
+    }
+
     public static function isHolding(array $a): bool {
         return trim((string)($a['symbol'] ?? '')) !== '' && (float)($a['quantity'] ?? 0) > 0;
     }
@@ -479,6 +530,7 @@ class AssetService {
             $ok = $this->pdo->prepare("DELETE FROM accounts WHERE user_id = ? AND name = ? AND currency_unit = ?")
                 ->execute([$userId, $name, $currency]);
             $this->pdo->commit();
+            if ($ok) $this->setLoanTerms($userId, $name, $currency, null, null);
             return $ok;
         } catch (PDOException $e) {
             if ($this->pdo->inTransaction()) $this->pdo->rollBack();

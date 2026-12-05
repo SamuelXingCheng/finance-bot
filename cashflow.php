@@ -1,0 +1,247 @@
+<?php
+// cashflow.php — 現金流與資產速度：每月收入 − 支出，加上持股預估增值，推估淨值走勢
+require_once __DIR__ . '/src/bootstrap.php';
+require_once __DIR__ . '/src/SpendingService.php';
+require_once __DIR__ . '/src/Cashflow.php';
+
+$uid = require_login();
+$assetService = new AssetService();
+$svc = new SpendingService();
+$sheet = $svc->isConfigured() ? $svc->get() : ['rows' => [], 'fixed' => [], 'rates' => [], 'error' => null];
+$cf = (new Cashflow(new ExchangeRateService()))->build($assetService->getAccounts($uid), $assetService->getLoanTerms($uid), $sheet);
+
+page_header('現金流｜資產管理'); ?>
+<?php if (!$svc->isConfigured()): ?>
+    <div class="flash error">還沒連上記帳表，收入和支出會是空的。照 README「記帳表連線」的步驟設定。</div>
+<?php elseif ($sheet['error']): ?>
+    <div class="flash error"><?= h($sheet['error']) ?></div>
+<?php endif; ?>
+
+    <section class="card hero">
+      <div class="hero-label">每月淨值變化 <span class="muted small">（現在的收入 − 支出，不含增值）</span></div>
+      <div class="hero-value" id="c-flow">—</div>
+      <div class="muted small" id="c-speed"></div>
+      <div class="hero-sub cf-sub">
+        <div><span class="muted">每月收入</span><strong id="c-in">—</strong></div>
+        <div><span class="muted">每月支出</span><strong id="c-out">—</strong></div>
+        <div><span class="muted">預估增值／月</span><strong id="c-growth">—</strong></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3>淨值推估</h3><span class="muted small" id="c-proj-note"></span></div>
+      <div class="cf-controls">
+        <div class="seg" id="c-horizon" role="group" aria-label="推估期間">
+          <button type="button" data-h="12">1 年</button><button type="button" data-h="36" class="active">3 年</button><button type="button" data-h="60">5 年</button><button type="button" data-h="120">10 年</button>
+        </div>
+        <label class="cf-rate">假設年增率
+          <input class="input" type="number" step="0.5" id="c-rate" placeholder="各檔歷史" inputmode="decimal"> %
+        </label>
+      </div>
+      <div class="cf-legend">
+        <span><i class="ln ln-a"></i>不含增值（只算收入 − 支出）</span>
+        <span><i class="ln ln-b"></i>含預估增值</span>
+      </div>
+      <div class="chart-box"><canvas id="c-chart" role="img" aria-label="未來淨值推估折線圖"></canvas></div>
+      <div class="hero-sub" id="c-end"></div>
+      <p class="muted small ov-foot">每個月：收入（依開始月／結束月）＋配息 − 支出 − 貸款利息。貸款本金會讓現金變少、負債也變少，所以不影響淨值。增值只算持股市值，留空用各檔過去股價的年增率（不含配息，避免重複算），也可以填一個數字統一假設。過去的漲幅不代表未來。</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3>收入</h3><span class="muted small">記帳表「固定收支」收支＝收入，配息由持股自動算</span></div>
+      <ul class="cf-list" id="c-income"></ul>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3>支出</h3><span class="muted small" id="c-spend-note"></span></div>
+      <ul class="cf-list" id="c-spend"></ul>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3>持股</h3><span class="muted small">配息＝過去 12 個月每股配息 × 股數（稅前）</span></div>
+      <div class="ov-scroll"><table class="ov-table" id="c-hold"></table></div>
+      <p class="muted small ov-foot" id="c-hold-note"></p>
+    </section>
+
+    <section class="card" id="c-loan-card">
+      <div class="card-head"><h3>負債</h3><span class="muted small">在帳戶頁設定年利率和每月還款</span></div>
+      <ul class="cf-list" id="c-loan"></ul>
+    </section>
+
+    <section class="card" id="c-warn-card" hidden>
+      <div class="card-head"><h3>注意</h3></div>
+      <ul class="cf-warn" id="c-warn"></ul>
+    </section>
+
+  <script src="assets/vendor/chart.umd.min.js"></script>
+  <script>
+  (function () {
+    var D = <?= json_encode($cf, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+    var $ = function (id) { return document.getElementById(id); };
+    var esc = function (s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; };
+    var yen = function (x) { return '¥' + Math.round(x).toLocaleString('ja-JP'); };
+    var signed = function (x) { return (x >= 0 ? '+' : '−') + yen(Math.abs(x)); };
+    var man = function (x) { return (x < 0 ? '−' : '') + '¥' + (Math.abs(x) / 10000).toLocaleString('ja-JP', { maximumFractionDigits: Math.abs(x) >= 1e6 ? 0 : 1 }) + ' 萬'; };
+    var num = function (x, cur) { return Math.round(x).toLocaleString('ja-JP') + ' ' + cur; };
+    var ym = function (m) { return m.slice(0, 4) + '/' + (+m.slice(5)); };
+    var addMonth = function (m, k) { var y = +m.slice(0, 4), mo = +m.slice(5) - 1 + k; y += Math.floor(mo / 12); mo = ((mo % 12) + 12) % 12; return y + '-' + String(mo + 1).padStart(2, '0'); };
+    var active = function (i, m) { return (!i.start || i.start <= m) && (!i.end || i.end >= m); };
+
+    var divMonthly = D.holdings.reduce(function (s, h) { return s + (h.div_annual_jpy || 0) / 12; }, 0);
+    var living = D.spend.living_jpy || 0, prem = D.spend.premium_jpy || 0;
+    var sheetLoans = D.sheet_loans.reduce(function (s, l) { return s + l.monthly_jpy; }, 0);
+    var custom = null, horizon = 36;
+    try { var saved = localStorage.getItem('cf-rate'); if (saved !== null && saved !== '') { custom = +saved; $('c-rate').value = saved; } } catch (e) {}
+
+    // ---- 逐月推估 ----
+    function project(H) {
+      var loans = D.loans.filter(function (l) { return l.has_terms; }).map(function (l) {
+        return { bal: l.balance_jpy, r: l.rate / 100 / 12, pay: l.interest_only ? null : l.payment_jpy };
+      });
+      var hv = D.holdings.map(function (h) { return { v: h.value_jpy, g: custom !== null ? custom / 100 : (h.cagr || 0) }; });
+      if (custom !== null) D.unpriced.forEach(function (u) { hv.push({ v: u.value_jpy, g: custom / 100 }); });
+      var a = D.net_worth_jpy, b = D.net_worth_jpy, out = { labels: ['現在'], a: [a], b: [b], months: [] };
+      for (var k = 1; k <= H; k++) {
+        var m = addMonth(D.month, k);
+        var inc = divMonthly;
+        D.incomes.forEach(function (i) { if (active(i, m)) inc += i.monthly_jpy; });
+        var interest = 0, cash = 0;
+        loans.forEach(function (l) {
+          if (l.bal <= 0) return;
+          var it = l.bal * l.r, pay = l.pay === null ? it : Math.min(l.pay, l.bal + it);
+          interest += it; cash += pay; l.bal -= (pay - it);
+        });
+        var flow = inc - living - prem - interest - sheetLoans, growth = 0;
+        hv.forEach(function (h) { var g = h.v * (Math.pow(1 + h.g, 1 / 12) - 1); h.v += g; growth += g; });
+        a += flow; b += flow + growth;
+        out.labels.push(ym(m)); out.a.push(a); out.b.push(b);
+        out.months.push({ m: m, inc: inc, flow: flow, growth: growth, cash: inc - living - prem - cash - sheetLoans });
+      }
+      return out;
+    }
+
+    // ---- 現在每月 ----
+    var incNow = divMonthly;
+    D.incomes.forEach(function (i) { if (i.active) incNow += i.monthly_jpy; });
+    var interestNow = D.loans.reduce(function (s, l) { return s + (l.interest_jpy || 0); }, 0);
+    var principalNow = D.loans.reduce(function (s, l) { return s + (l.has_terms && !l.interest_only ? Math.max(0, l.payment_jpy - l.interest_jpy) : 0); }, 0);
+    var outNow = living + prem + interestNow + sheetLoans;
+    var flowNow = incNow - outNow;
+
+    var css = getComputedStyle(document.documentElement);
+    var v = function (n) { return css.getPropertyValue(n).trim(); };
+    var chart = new Chart($('c-chart'), {
+      type: 'line',
+      data: { labels: [], datasets: [] },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: { duration: 200 },
+        interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: function (c) { return c.dataset.label + '  ' + man(c.raw); } } } },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: v('--text-secondary'), maxTicksLimit: 7, autoSkip: true } },
+          y: { grid: { color: v('--grid') }, border: { display: false },
+               ticks: { color: v('--text-secondary'), maxTicksLimit: 5, callback: function (x) { return man(x); } } }
+        }
+      }
+    });
+
+    function render() {
+      var p = project(horizon), last = p.months.length - 1;
+      var growthNow = p.months.length ? p.months[0].growth : 0;
+      $('c-flow').textContent = signed(flowNow);
+      $('c-flow').className = 'hero-value ' + (flowNow >= 0 ? 'cf-up' : 'cf-down');
+      $('c-in').textContent = yen(incNow);
+      $('c-out').textContent = yen(outNow);
+      $('c-growth').textContent = signed(growthNow);
+      var y1 = p.months.slice(0, 12), avg = y1.reduce(function (s, x) { return s + x.flow; }, 0) / (y1.length || 1);
+      var avgG = y1.reduce(function (s, x) { return s + x.flow + x.growth; }, 0) / (y1.length || 1);
+      var speed = [];
+      if (flowNow < 0 && D.liquid_jpy > 0) speed.push('照現在的速度，可動用資產 ' + man(D.liquid_jpy) + ' 約可撐 ' + Math.floor(D.liquid_jpy / -flowNow) + ' 個月（不含增值）');
+      else if (flowNow >= 0) speed.push('照現在的速度，一年約增加 ' + man(flowNow * 12) + '（不含增值）');
+      speed.push('未來 12 個月平均每月 ' + signed(avg) + '，含增值 ' + signed(avgG));
+      $('c-speed').textContent = speed.join('。') + '。';
+
+      chart.data.labels = p.labels;
+      chart.data.datasets = [
+        { label: '不含增值', data: p.a, borderColor: v('--text-secondary'), borderWidth: 2, pointRadius: 0, pointHitRadius: 8, tension: 0 },
+        { label: '含預估增值', data: p.b, borderColor: v('--accent'), borderWidth: 2, pointRadius: 0, pointHitRadius: 8, tension: 0 }
+      ];
+      chart.update();
+      var endA = p.a[p.a.length - 1], endB = p.b[p.b.length - 1];
+      $('c-end').innerHTML = '<div><span class="muted">現在淨值</span><strong>' + man(D.net_worth_jpy) + '</strong></div>' +
+        '<div><span class="muted">' + p.labels[p.labels.length - 1] + ' 不含增值</span><strong>' + man(endA) + '</strong></div>' +
+        '<div><span class="muted">含預估增值</span><strong>' + man(endB) + '</strong></div>';
+      $('c-proj-note').textContent = custom !== null ? '增值假設每年 ' + custom + '%' : '增值用各檔歷史年增率';
+    }
+
+    // ---- 收入清單 ----
+    var incHtml = D.incomes.map(function (i) {
+      var when = i.start && !i.active ? ym(i.start) + ' 起' : (i.end ? '到 ' + ym(i.end) : '');
+      return '<li class="cf-row' + (i.active ? '' : ' cf-later') + '"><div class="cf-name">' + esc(i.name) +
+        (i.estimate ? ' <span class="tag tag-warn">預估</span>' : '') + (when ? ' <span class="tag">' + esc(when) + '</span>' : '') +
+        '<div class="muted small">' + esc(num(i.amount, i.cur)) + '／' + esc(i.freq) + '</div></div><strong>' + yen(i.monthly_jpy) + '</strong></li>';
+    });
+    if (divMonthly > 0) {
+      var nDiv = D.holdings.filter(function (h) { return h.div_annual_jpy > 0; }).length;
+      incHtml.push('<li class="cf-row"><div class="cf-name">配息 <span class="tag tag-warn">預估</span><div class="muted small">' + nDiv + ' 檔持股，過去 12 個月 ' + yen(divMonthly * 12) + '</div></div><strong>' + yen(divMonthly) + '</strong></li>');
+    }
+    incHtml.push('<li class="cf-row cf-total"><div class="cf-name">現在每月合計<div class="muted small">灰色的還沒開始，不算在現在，但推估圖會在開始月算進去</div></div><strong>' + yen(incNow) + '</strong></li>');
+    $('c-income').innerHTML = D.incomes.length || divMonthly ? incHtml.join('') : '<li class="muted small">固定收支表還沒有收入列。</li>';
+
+    // ---- 支出清單 ----
+    var sp = [];
+    var ms = D.spend.months.map(ym).join('、');
+    sp.push('<li class="cf-row"><div class="cf-name">生活支出<div class="muted small">記帳表 ' + esc(ms || '—') + ' 平均（不含保費）</div></div><strong>' + (D.spend.living_jpy === null ? '—' : yen(living)) + '</strong></li>');
+    sp.push('<li class="cf-row"><div class="cf-name">保費<div class="muted small">' + (D.spend.premium_from_sheet ? '固定收支表年保費 ÷ 12' : '交易表壽險扣款平均') + '</div></div><strong>' + yen(prem) + '</strong></li>');
+    if (D.use_terms) sp.push('<li class="cf-row"><div class="cf-name">貸款利息<div class="muted small">負債餘額 × 年利率 ÷ 12</div></div><strong>' + yen(interestNow) + '</strong></li>');
+    D.sheet_loans.forEach(function (l) { sp.push('<li class="cf-row"><div class="cf-name">' + esc(l.name) + '<div class="muted small">固定收支表，整筆當支出</div></div><strong>' + yen(l.monthly_jpy) + '</strong></li>'); });
+    sp.push('<li class="cf-row cf-total"><div class="cf-name">每月合計</div><strong>' + yen(outNow) + '</strong></li>');
+    if (principalNow > 0) sp.push('<li class="cf-row cf-later"><div class="cf-name">另外還本金<div class="muted small">現金流出，但負債同樣減少，不影響淨值</div></div><strong>' + yen(principalNow) + '</strong></li>');
+    $('c-spend').innerHTML = sp.join('');
+    $('c-spend-note').textContent = '最近 ' + D.spend.months.length + ' 個完整月份';
+
+    // ---- 持股 ----
+    var pct = function (x) { return x === null || x === undefined ? '—' : (x * 100).toFixed(1) + '%'; };
+    if (D.holdings.length) {
+      $('c-hold').innerHTML = '<thead><tr><th class="sticky">帳戶</th><th class="num">市值</th><th class="num">年配息</th><th class="num">殖利率</th><th class="num">年增率</th></tr></thead><tbody>' +
+        D.holdings.map(function (h) {
+          return '<tr><td class="sticky">' + esc(h.name) + ' <span class="muted small">' + esc(h.symbol) + '</span></td><td class="num">' + yen(h.value_jpy) + '</td>' +
+            '<td class="num">' + (h.div_annual_jpy === null ? '<span class="muted">' + (h.fetched ? '—' : '抓不到') + '</span>' : yen(h.div_annual_jpy)) + '</td>' +
+            '<td class="num">' + pct(h.yield) + '</td>' +
+            '<td class="num">' + (h.cagr === null || h.cagr === undefined ? '<span class="muted">' + (h.fetched ? '不足 3 年' : '抓不到') + '</span>' : pct(h.cagr) + '<div class="muted small">過去 ' + h.years + ' 年</div>') + '</td></tr>';
+        }).join('') + '</tbody>';
+    } else {
+      $('c-hold').outerHTML = '<p class="muted small">還沒有用代號＋股數記錄的帳戶。</p>';
+    }
+    var hn = ['匯率 1 TWD ≈ ¥' + D.twd_jpy.toFixed(2) + '。資料每 7 天更新一次。'];
+    if (D.unpriced.length) hn.push('這些投資帳戶沒有代號，不算配息，增值只在你填了假設年增率時才算：' + D.unpriced.map(function (u) { return u.name; }).join('、') + '。');
+    $('c-hold-note').textContent = hn.join(' ');
+
+    // ---- 負債 ----
+    if (D.loans.length) {
+      $('c-loan').innerHTML = D.loans.map(function (l) {
+        var info = l.has_terms ? '年利率 ' + l.rate + '%，' + (l.interest_only ? '只繳利息' : '每月還 ' + num(l.payment, l.cur)) : '還沒設利率';
+        var href = 'account.php?name=' + encodeURIComponent(l.name) + '&cur=' + encodeURIComponent(l.cur);
+        return '<li class="cf-row"><div class="cf-name"><a href="' + href + '">' + esc(l.name) + '</a>' + (l.has_terms ? '' : ' <span class="tag tag-warn">未設定</span>') +
+          '<div class="muted small">餘額 ' + esc(num(l.balance, l.cur)) + '，' + esc(info) + '</div></div><strong>' + (l.interest_jpy === null ? '—' : '利息 ' + yen(l.interest_jpy)) + '</strong></li>';
+      }).join('');
+    } else { $('c-loan-card').hidden = true; }
+
+    if (D.warnings.length) { $('c-warn-card').hidden = false; $('c-warn').innerHTML = D.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join(''); }
+
+    // ---- 控制 ----
+    $('c-horizon').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      horizon = +b.dataset.h;
+      this.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
+      render();
+    });
+    $('c-rate').addEventListener('input', function () {
+      custom = this.value === '' || isNaN(+this.value) ? null : +this.value;
+      try { localStorage.setItem('cf-rate', this.value); } catch (e) {}
+      render();
+    });
+    render();
+  })();
+  </script>
+<?php page_footer();

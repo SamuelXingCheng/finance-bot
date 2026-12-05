@@ -99,12 +99,15 @@ class SpendingService {
             if (!is_array($it) || count($it) < 4 || (string)$it[0] === '' || (string)$it[1] === '') continue;
             $items[] = [(string)$it[0], (string)$it[1], (string)$it[2], (int)$it[3], (string)($it[4] ?? ''), (int)($it[5] ?? 0), (int)($it[6] ?? 0), (string)($it[7] ?? '')];
         }
-        // 固定收支（選用）：[項目, 收支, 分類, 子分類, 頻率, 金額, 幣別, 供應商／方案, 契約代碼]
+        // 固定收支（選用）：[項目, 收支, 分類, 子分類, 頻率, 金額, 幣別, 供應商／方案, 契約代碼, 開始月, 結束月, 確定度]
         $fixed = [];
         foreach ((array)($data['fixed'] ?? []) as $f) {
             if (!is_array($f) || count($f) < 7) continue;
             $fixed[] = [(string)$f[0], (string)$f[1], (string)$f[2], (string)$f[3], (string)$f[4], (float)$f[5], (string)$f[6],
-                        (string)($f[7] ?? ''), (string)($f[8] ?? '')];
+                        (string)($f[7] ?? ''), (string)($f[8] ?? ''),
+                        preg_match('/^\d{4}-\d{2}$/', (string)($f[9] ?? '')) ? (string)$f[9] : '',
+                        preg_match('/^\d{4}-\d{2}$/', (string)($f[10] ?? '')) ? (string)$f[10] : '',
+                        trim((string)($f[11] ?? ''))];
         }
         // 匯率（選用）：[月份, 幣別, 1 JPY 兌該幣]
         $rates = [];
