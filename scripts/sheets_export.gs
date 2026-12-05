@@ -50,7 +50,7 @@ function doGet(e) {
   return out_({ ok: true, generated: new Date().toISOString(),
                 fields: ['id', 'date', 'store', 'item', 'category', 'subcategory', 'payment', 'source', 'jpy'],
                 rows: rows,
-                item_fields: ['txid', 'name', 'subcategory', 'paid', 'discount'],
+                item_fields: ['txid', 'name', 'subcategory', 'paid', 'discount', 'list', 'tax'],
                 items: items_() });
 }
 
@@ -61,7 +61,8 @@ function items_() {
   var v = sh.getDataRange().getValues();
   var head = v.shift().map(String);
   var c = { tx: head.indexOf('交易ID'), name: head.indexOf('品項名稱'), sub: head.indexOf('子分類'),
-            paid: head.indexOf('實付金額'), disc: head.indexOf('折扣') };
+            paid: head.indexOf('實付金額'), disc: head.indexOf('折扣'),
+            list: head.indexOf('牌價'), tax: head.indexOf('外稅分攤') };
   if (c.tx < 0 || c.name < 0 || c.paid < 0) return [];
   var out = [];
   v.forEach(function (r) {
@@ -69,7 +70,9 @@ function items_() {
     var paid = Number(String(r[c.paid]).replace(/,/g, ''));
     if (!isFinite(paid)) return;
     var disc = c.disc >= 0 ? String(r[c.disc]).trim() : '';
-    out.push([String(r[c.tx]), String(r[c.name]), c.sub >= 0 ? String(r[c.sub]) : '', Math.round(paid), disc === '-' ? '' : disc]);
+    var num = function (i) { var n = i >= 0 ? Number(String(r[i]).replace(/,/g, '')) : 0; return isFinite(n) ? Math.round(n) : 0; };
+    out.push([String(r[c.tx]), String(r[c.name]), c.sub >= 0 ? String(r[c.sub]) : '', Math.round(paid), disc === '-' ? '' : disc,
+              num(c.list), num(c.tax)]);
   });
   return out;
 }

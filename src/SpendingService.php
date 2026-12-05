@@ -91,11 +91,11 @@ class SpendingService {
             $rows[] = [(string)$r[0], (string)$r[1], (string)$r[2], (string)$r[3], (string)$r[4],
                        (string)$r[5], (string)$r[6], (string)$r[7], (int)$r[8]];
         }
-        // 品項明細（選用）：[交易ID, 品項名稱, 子分類, 實付金額, 折扣]
+        // 品項明細（選用）：[交易ID, 品項名稱, 子分類, 實付金額, 折扣, 牌價, 外稅分攤]
         $items = [];
         foreach ((array)($data['items'] ?? []) as $it) {
             if (!is_array($it) || count($it) < 4 || (string)$it[0] === '' || (string)$it[1] === '') continue;
-            $items[] = [(string)$it[0], (string)$it[1], (string)$it[2], (int)$it[3], (string)($it[4] ?? '')];
+            $items[] = [(string)$it[0], (string)$it[1], (string)$it[2], (int)$it[3], (string)($it[4] ?? ''), (int)($it[5] ?? 0), (int)($it[6] ?? 0)];
         }
         $pdo->prepare("UPDATE sheet_cache SET body = ?, fetched_at = NOW() WHERE name = ?")
             ->execute([json_encode(['rows' => $rows, 'items' => $items], JSON_UNESCAPED_UNICODE), self::KEY]);
