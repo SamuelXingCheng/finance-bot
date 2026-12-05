@@ -171,3 +171,32 @@ a { color: var(--accent); }
 .s-Property { background: var(--series-Property); }
 .s-Insurance { background: var(--series-Insurance); }
 .gen-time { text-align: center; margin: 4px 0 0; }
+
+/* 上方導覽 */
+.topbar { gap: 12px; }
+.topnav { display: flex; gap: 4px; margin-right: auto; }
+.topnav a { color: var(--text-secondary); text-decoration: none; padding: 4px 10px; border-radius: 8px; font-size: 0.9rem; }
+.topnav a.active { color: var(--text); background: var(--surface-2); font-weight: 600; }
+
+/* 消費頁 */
+.month-select { width: auto; height: 32px; margin: 0; padding: 0 8px; font-size: 0.85rem; }
+.legend-click li { cursor: pointer; border-radius: 6px; padding: 2px 4px; margin: 0 -4px; }
+.legend-click li:hover, .legend-click li.active { background: var(--surface-2); }
+.rank { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.rank-row { display: flex; gap: 8px; align-items: baseline; font-size: 0.9rem; }
+.rank-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-row strong { font-variant-numeric: tabular-nums; min-width: 80px; text-align: right; }
+.rank-bar { height: 4px; border-radius: 2px; background: var(--grid); margin-top: 4px; }
+.rank-bar span { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+.tx-list { list-style: none; padding: 0; margin: 0; }
+.tx-list li { display: flex; gap: 10px; align-items: flex-start; padding: 9px 0; border-bottom: 1px solid var(--grid); font-size: 0.9rem; }
+.tx-list li:last-child { border-bottom: none; }
+.tx-date { color: var(--text-secondary); font-variant-numeric: tabular-nums; min-width: 40px; }
+.tx-main { flex: 1; min-width: 0; }
+.tx-store { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-meta { font-size: 0.75rem; color: var(--text-secondary); }
+.tx-list strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#tx-more { margin-top: 8px; }
+.sync-note { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.sync-note form { margin: 0; }

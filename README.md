@@ -11,6 +11,7 @@
 | `index.php` | 總覽：淨值、趨勢、資產配置、帳戶列表、AI 整理 |
 | `account.php` | 新增帳戶、更新餘額、歷史快照、刪除 |
 | `update.php` | 一次更新所有帳戶餘額 |
+| `spending.php` | 消費：每月支出、分類、常去店家、明細（資料來自 Google 試算表，日圓） |
 | `login.php`、`logout.php` | 登入／登出（PHP session） |
 | `config.php` | 讀取 `.env` |
 | `src/bootstrap.php` | 每頁共用：載入、session、CSRF、版面 |
@@ -18,8 +19,9 @@
 | `src/AssetService.php` | 帳戶、快照、淨值計算 |
 | `src/ExchangeRateService.php` | 匯率（法幣 open.er-api.com、加密貨幣 CoinGecko，含快取與備用匯率） |
 | `src/GeminiService.php` | AI 資產健檢（選用） |
+| `src/SpendingService.php` | 讀記帳表並快取在 `sheet_cache` 表（自動建立） |
 | `assets/` | 樣式（深色）、圖示、Chart.js |
-| `scripts/` | 命令列工具（產生密碼雜湊、搬移舊加密貨幣資料） |
+| `scripts/` | 命令列工具（產生密碼雜湊、搬移舊加密貨幣資料）、`sheets_export.gs`（貼到記帳表的 Apps Script） |
 | `sql/` | `cleanup_keep_owner.sql`：只留自己的資料、刪除其他使用者 |
 
 ## 設定
@@ -30,6 +32,18 @@
 4. 資料庫結構不需要調整（程式已對應 `ledger_id` 與「名稱＋幣別」的帳戶唯一鍵）。
 5. 舊的加密貨幣持倉（`crypto_holdings`）要併進一般帳戶：先跑 `php scripts/migrate_crypto_to_accounts.php` 看結果，沒問題再加 `--apply`。
 6. 選用：要刪除其他使用者的資料，先備份資料庫，再到 phpMyAdmin 執行 `sql/cleanup_keep_owner.sql`（第一行改成自己的 id）。
+
+## 記帳表連線（消費頁）
+
+消費頁讀 Google 試算表「交易」分頁裡「計入統計」= 1 的列，金額用「換算JPY」欄。
+
+1. 產生一串長亂碼當密碼，例如在電腦上執行 `openssl rand -hex 24`。
+2. 打開記帳表 → 擴充功能 → Apps Script，貼上 `scripts/sheets_export.gs` 的內容並儲存。
+3. 專案設定 → 指令碼屬性 → 新增 `FINBOT_TOKEN`，值填第 1 步的密碼。
+4. 部署 → 新增部署作業 → 網頁應用程式；執行身分「我」，存取權「所有人」，按部署並授權。
+5. 把網頁應用程式網址（`…/exec`）和密碼填進主機 `.env` 的 `SHEETS_URL`、`SHEETS_TOKEN`。
+
+網站每小時自動重抓一次，消費頁下方也有「立即更新」。沒帶正確密碼的請求只會拿到 `unauthorized`。
 
 ## 部署
 
