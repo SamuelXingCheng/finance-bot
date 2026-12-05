@@ -162,7 +162,7 @@ if (!$accounts): ?>
         <?php foreach ($g['items'] as $a):
           $d = days_since($a['last_updated_at']);
           $stale = ($d ?? 999) > STALE_DAYS; ?>
-        <a class="acct" href="account.php?name=<?= urlencode($a['name']) ?>">
+        <a class="acct" href="account.php?<?= h(http_build_query(['name' => $a['name'], 'cur' => $a['currency_unit']])) ?>">
           <div class="acct-main">
             <div class="acct-name"><?= h($a['name']) ?></div>
             <div class="acct-meta">

@@ -7,7 +7,7 @@ require_once __DIR__ . '/ExchangeRateService.php';
 class AssetService {
     private $pdo;
     // 擴充允許的類型
-    private const VALID_TYPES = ['Cash', 'Investment', 'Liability', 'Stock', 'Bond', 'Crypto'];
+    private const VALID_TYPES = ['Cash', 'Stock', 'Bond', 'Crypto', 'RealEstate', 'Property', 'Insurance', 'Investment', 'Liability'];
 
     public function __construct() {
         $this->pdo = Database::getInstance()->getConnection();
@@ -27,6 +27,7 @@ class AssetService {
             '股票' => 'Stock', '證券' => 'Stock', '美股' => 'Stock', '台股' => 'Stock',
             '債券' => 'Bond', '債' => 'Bond',
             '加密貨幣' => 'Crypto', '虛擬貨幣' => 'Crypto', '幣' => 'Crypto',
+            '房地產' => 'RealEstate', '不動產' => 'RealEstate', '保險' => 'Insurance',
             '負債' => 'Liability', '房貸' => 'Liability', '車貸' => 'Liability',
             '卡債' => 'Liability', '借款' => 'Liability',
         ];
@@ -42,59 +43,44 @@ class AssetService {
      */
     public function upsertAccountBalance(int $userId, string $name, float $balance, string $type, string $currencyUnit, ?string $snapshotDate = null): bool {
         $assetType = $this->sanitizeAssetType($type);
+        $unit = strtoupper($currencyUnit);
         $date = $snapshotDate ?? date('Y-m-d');
         $updatedAt = ($date === date('Y-m-d')) ? date('Y-m-d H:i:s') : $date . ' 00:00:00';
 
         try {
             $this->pdo->beginTransaction();
 
-            $stmt = $this->pdo->prepare("SELECT MAX(snapshot_date) FROM account_balance_history WHERE user_id = ? AND account_name = ?");
-            $stmt->execute([$userId, $name]);
-            $latest = $stmt->fetchColumn();
-            $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM accounts WHERE user_id = ? AND name = ?");
-            $stmt->execute([$userId, $name]);
-            $exists = (int)$stmt->fetchColumn() > 0;
+            // 帳戶以（名稱＋幣別）識別，與資料表的唯一鍵一致；沿用原本的帳本 ledger_id
+            $stmt = $this->pdo->prepare("SELECT id, ledger_id FROM accounts WHERE user_id = ? AND name = ? AND currency_unit = ?");
+            $stmt->execute([$userId, $name, $unit]);
+            $existing = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+            $ledgerId = $existing['ledger_id'] ?? null;
 
-            // 1. 更新主表
-            if (!$exists || !$latest || $date >= $latest) {
-                $sqlMain = "INSERT INTO accounts (user_id, name, type, balance, currency_unit, last_updated_at)
-                            VALUES (:userId, :name, :type, :balance, :unit, :updatedAt)
-                            ON DUPLICATE KEY UPDATE
-                            balance = VALUES(balance),
-                            type = VALUES(type),
-                            currency_unit = VALUES(currency_unit),
-                            last_updated_at = VALUES(last_updated_at)";
-                $stmtMain = $this->pdo->prepare($sqlMain);
-                $stmtMain->execute([
-                    ':userId' => $userId,
-                    ':name' => $name,
-                    ':type' => $assetType,
-                    ':balance' => $balance,
-                    ':unit' => strtoupper($currencyUnit),
-                    ':updatedAt' => $updatedAt,
-                ]);
+            $stmt = $this->pdo->prepare("SELECT MAX(snapshot_date) FROM account_balance_history WHERE user_id = ? AND account_name = ? AND currency_unit = ?");
+            $stmt->execute([$userId, $name, $unit]);
+            $latest = $stmt->fetchColumn();
+
+            // 1. 主表：新帳戶，或這筆不早於最新快照時才更新
+            if (!$existing) {
+                $this->pdo->prepare("INSERT INTO accounts (user_id, ledger_id, name, type, balance, currency_unit, last_updated_at)
+                                     VALUES (?, NULL, ?, ?, ?, ?, ?)")
+                    ->execute([$userId, $name, $assetType, $balance, $unit, $updatedAt]);
+            } elseif (!$latest || $date >= $latest) {
+                $this->pdo->prepare("UPDATE accounts SET balance = ?, type = ?, last_updated_at = ? WHERE id = ?")
+                    ->execute([$balance, $assetType, $updatedAt, $existing['id']]);
             } else {
-                // 補登舊日期：仍同步類型
-                $this->pdo->prepare("UPDATE accounts SET type = ? WHERE user_id = ? AND name = ?")->execute([$assetType, $userId, $name]);
+                // 補登舊日期：只同步類型（last_updated_at 有 ON UPDATE，要明確保留）
+                $this->pdo->prepare("UPDATE accounts SET type = ?, last_updated_at = last_updated_at WHERE id = ?")
+                    ->execute([$assetType, $existing['id']]);
             }
 
-            // 2. 寫入歷史表 account_balance_history (總是執行，這是歷史快照的職責)
-            // 策略：刪除該用戶、該帳戶、該日期的舊紀錄，寫入新的 (覆蓋當日舊快照)
-            $sqlDelHistory = "DELETE FROM account_balance_history  
-                              WHERE user_id = :userId AND account_name = :name AND snapshot_date = :date";
-            $stmtDel = $this->pdo->prepare($sqlDelHistory);
-            $stmtDel->execute([':userId' => $userId, ':name' => $name, ':date' => $date]);
-
-            $sqlHistory = "INSERT INTO account_balance_history (user_id, account_name, balance, currency_unit, snapshot_date)
-                           VALUES (:userId, :name, :balance, :unit, :date)";
-            $stmtHist = $this->pdo->prepare($sqlHistory);
-            $stmtHist->execute([
-                ':userId' => $userId,
-                ':name' => $name,
-                ':balance' => $balance,
-                ':unit' => strtoupper($currencyUnit),
-                ':date' => $date
-            ]);
+            // 2. 歷史：同一天同帳戶覆蓋
+            $this->pdo->prepare("DELETE FROM account_balance_history
+                                 WHERE user_id = ? AND account_name = ? AND currency_unit = ? AND snapshot_date = ?")
+                ->execute([$userId, $name, $unit, $date]);
+            $this->pdo->prepare("INSERT INTO account_balance_history (user_id, ledger_id, account_name, balance, currency_unit, snapshot_date, type)
+                                 VALUES (?, ?, ?, ?, ?, ?, ?)")
+                ->execute([$userId, $ledgerId, $name, $balance, $unit, $date, $assetType]);
 
             $this->pdo->commit();
             return true;
@@ -123,7 +109,7 @@ class AssetService {
         $startDate = (new DateTime())->modify($intervalStr)->format('Y-m-d');
 
         // 2. 撈取該用戶 "所有" 歷史資料 (為了正確計算期初餘額，必須從頭撈)
-        $sql = "SELECT snapshot_date, account_name, balance, currency_unit 
+        $sql = "SELECT snapshot_date, account_name, balance, currency_unit, type 
                 FROM account_balance_history 
                 WHERE user_id = :userId 
                 ORDER BY snapshot_date ASC, id ASC";
@@ -138,7 +124,8 @@ class AssetService {
             }
 
             // 負債帳戶要扣除（歷史表沒有類型，從主表取得）
-            $typeStmt = $this->pdo->prepare("SELECT name, type FROM accounts WHERE user_id = :userId");
+            // 帳戶以「名稱|幣別」為鍵；只計入目前還存在的帳戶
+            $typeStmt = $this->pdo->prepare("SELECT CONCAT(name, '|', currency_unit), type FROM accounts WHERE user_id = :userId");
             $typeStmt->execute([':userId' => $userId]);
             $accountTypes = $typeStmt->fetchAll(PDO::FETCH_KEY_PAIR);
 
@@ -176,7 +163,8 @@ class AssetService {
                 // A. 狀態更新 (每日都要做，不能跳過)
                 if (isset($historyByDate[$currentDate])) {
                     foreach ($historyByDate[$currentDate] as $record) {
-                        $acc = $record['account_name'];
+                        $acc = $record['account_name'] . '|' . strtoupper($record['currency_unit']);
+                        if (!isset($accountTypes[$acc])) continue;
                         $currentBalances[$acc] = [
                             'balance' => (float)$record['balance'],
                             'unit' => strtoupper($record['currency_unit'])
@@ -364,14 +352,14 @@ class AssetService {
         }
     }
 
-    public function deleteAccount(int $userId, string $name): bool {
+    public function deleteAccount(int $userId, string $name, string $currency): bool {
         // 連同歷史快照一起刪除，避免已刪帳戶還算進淨值趨勢
         try {
             $this->pdo->beginTransaction();
-            $this->pdo->prepare("DELETE FROM account_balance_history WHERE user_id = :userId AND account_name = :name")
-                ->execute([':userId' => $userId, ':name' => $name]);
-            $ok = $this->pdo->prepare("DELETE FROM accounts WHERE user_id = :userId AND name = :name")
-                ->execute([':userId' => $userId, ':name' => $name]);
+            $this->pdo->prepare("DELETE FROM account_balance_history WHERE user_id = ? AND account_name = ? AND currency_unit = ?")
+                ->execute([$userId, $name, $currency]);
+            $ok = $this->pdo->prepare("DELETE FROM accounts WHERE user_id = ? AND name = ? AND currency_unit = ?")
+                ->execute([$userId, $name, $currency]);
             $this->pdo->commit();
             return $ok;
         } catch (PDOException $e) {
@@ -381,19 +369,19 @@ class AssetService {
     }
 
     /**
-     * 取得單一帳戶的歷史快照列表
+     * 取得單一帳戶的歷史快照（最新 50 筆）
      */
-    public function getAccountSnapshots(int $userId, string $accountName, int $limit = 50): array {
-        // 限制只撈取最新的 50 筆記錄，按日期遞減排序
-        $sql = "SELECT account_name, balance, currency_unit, snapshot_date 
-                FROM account_balance_history 
-                WHERE user_id = :userId AND account_name = :name 
-                ORDER BY snapshot_date DESC 
+    public function getAccountSnapshots(int $userId, string $accountName, string $currency, int $limit = 50): array {
+        $sql = "SELECT account_name, balance, currency_unit, snapshot_date
+                FROM account_balance_history
+                WHERE user_id = :userId AND account_name = :name AND currency_unit = :cur
+                ORDER BY snapshot_date DESC
                 LIMIT :limit";
         try {
             $stmt = $this->pdo->prepare($sql);
             $stmt->bindValue(':userId', $userId, PDO::PARAM_INT);
             $stmt->bindValue(':name', $accountName, PDO::PARAM_STR);
+            $stmt->bindValue(':cur', $currency, PDO::PARAM_STR);
             $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
             $stmt->execute();
             return $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -404,23 +392,21 @@ class AssetService {
     }
 
     /**
-     * 🟢 新增：刪除單筆歷史快照
+     * 刪除單筆歷史快照，主表改回剩下最新的一筆
      */
-    public function deleteSnapshot(int $userId, string $accountName, string $snapshotDate): bool {
-        // 使用複合鍵 (user_id, account_name, snapshot_date) 來唯一識別並刪除快照
-        $sql = "DELETE FROM account_balance_history 
-                WHERE user_id = :userId AND account_name = :name AND snapshot_date = :date";
+    public function deleteSnapshot(int $userId, string $accountName, string $currency, string $snapshotDate): bool {
         try {
-            $stmt = $this->pdo->prepare($sql);
-            $ok = $stmt->execute([':userId' => $userId, ':name' => $accountName, ':date' => $snapshotDate]);
+            $ok = $this->pdo->prepare("DELETE FROM account_balance_history
+                                       WHERE user_id = ? AND account_name = ? AND currency_unit = ? AND snapshot_date = ?")
+                ->execute([$userId, $accountName, $currency, $snapshotDate]);
 
-            // 主表改回剩下最新的一筆快照（沒有快照就保留原值）
-            $stmt = $this->pdo->prepare("SELECT balance, currency_unit, snapshot_date FROM account_balance_history
-                                         WHERE user_id = ? AND account_name = ? ORDER BY snapshot_date DESC, id DESC LIMIT 1");
-            $stmt->execute([$userId, $accountName]);
+            $stmt = $this->pdo->prepare("SELECT balance, snapshot_date FROM account_balance_history
+                                         WHERE user_id = ? AND account_name = ? AND currency_unit = ?
+                                         ORDER BY snapshot_date DESC, id DESC LIMIT 1");
+            $stmt->execute([$userId, $accountName, $currency]);
             if ($last = $stmt->fetch(PDO::FETCH_ASSOC)) {
-                $this->pdo->prepare("UPDATE accounts SET balance = ?, currency_unit = ?, last_updated_at = ? WHERE user_id = ? AND name = ?")
-                    ->execute([$last['balance'], $last['currency_unit'], $last['snapshot_date'] . ' 00:00:00', $userId, $accountName]);
+                $this->pdo->prepare("UPDATE accounts SET balance = ?, last_updated_at = ? WHERE user_id = ? AND name = ? AND currency_unit = ?")
+                    ->execute([$last['balance'], $last['snapshot_date'] . ' 00:00:00', $userId, $accountName, $currency]);
             }
             return $ok;
         } catch (PDOException $e) {

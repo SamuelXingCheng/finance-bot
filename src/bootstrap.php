@@ -15,6 +15,9 @@ const ACCOUNT_TYPES = [
     'Stock' => '股票',
     'Bond' => '債券',
     'Crypto' => '加密貨幣',
+    'RealEstate' => '房地產',
+    'Property' => '其他資產',
+    'Insurance' => '保險',
     'Investment' => '其他投資',
     'Liability' => '負債',
 ];
@@ -83,7 +86,7 @@ function page_header(string $title, bool $nav = true): void {
   <link rel="icon" href="assets/favicon.ico">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="manifest" href="assets/site.webmanifest">
-  <link rel="stylesheet" href="assets/style.css?v=3">
+  <link rel="stylesheet" href="assets/style.css?v=4">
 </head>
 <body>
 <?php if ($nav): ?>

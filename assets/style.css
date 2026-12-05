@@ -164,3 +164,9 @@ a { color: var(--accent); }
 .bulk-row .input { width: 46%; margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .check { display: flex; gap: 8px; align-items: center; }
 .empty .btn { margin-top: 8px; }
+
+/* 房地產、其他資產、保險 */
+:root { --series-RealEstate: #0aac23; --series-Property: #b0a46b; --series-Insurance: #9887ef; }
+.s-RealEstate { background: var(--series-RealEstate); }
+.s-Property { background: var(--series-Property); }
+.s-Insurance { background: var(--series-Insurance); }

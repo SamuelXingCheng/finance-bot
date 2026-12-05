@@ -5,11 +5,12 @@ require_once __DIR__ . '/src/bootstrap.php';
 $uid = require_login();
 $assetService = new AssetService();
 $name = trim((string)($_GET['name'] ?? ''));
+$cur = strtoupper(trim((string)($_GET['cur'] ?? '')));
 
 $account = null;
 if ($name !== '') {
     foreach ($assetService->getAccounts($uid) as $a) {
-        if ($a['name'] === $name) { $account = $a; break; }
+        if ($a['name'] === $name && ($cur === '' || $a['currency_unit'] === $cur)) { $account = $a; break; }
     }
     if (!$account) { flash('找不到這個帳戶', 'error'); redirect('index.php'); }
 }
@@ -20,21 +21,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? 'save';
 
     if ($action === 'delete_account' && $account) {
-        $assetService->deleteAccount($uid, $account['name']);
+        $assetService->deleteAccount($uid, $account['name'], $account['currency_unit']);
         flash("已刪除「{$account['name']}」");
         redirect('index.php');
     }
 
     if ($action === 'delete_snapshot' && $account) {
-        $assetService->deleteSnapshot($uid, $account['name'], (string)($_POST['snapshot_date'] ?? ''));
+        $assetService->deleteSnapshot($uid, $account['name'], $account['currency_unit'], (string)($_POST['snapshot_date'] ?? ''));
         flash('已刪除該日快照');
-        redirect('account.php?name=' . urlencode($account['name']));
+        redirect('account.php?' . http_build_query(['name' => $account['name'], 'cur' => $account['currency_unit']]));
     }
 
     // 儲存
     $saveName = $account ? $account['name'] : trim((string)($_POST['name'] ?? ''));
     $type = $_POST['type'] ?? 'Cash';
-    $currency = strtoupper(trim((string)($_POST['currency'] ?? 'TWD')));
+    // 既有帳戶不能改幣別（資料表以名稱＋幣別識別帳戶）
+    $currency = $account ? $account['currency_unit'] : strtoupper(trim((string)($_POST['currency'] ?? 'TWD')));
     $balance = $_POST['balance'] ?? '';
     $date = (string)($_POST['date'] ?? date('Y-m-d'));
 
@@ -56,7 +58,7 @@ $form = [
     'balance' => $_POST['balance'] ?? ($account ? (float)$account['balance'] : ''),
     'date' => $_POST['date'] ?? date('Y-m-d'),
 ];
-$snapshots = $account ? $assetService->getAccountSnapshots($uid, $account['name']) : [];
+$snapshots = $account ? $assetService->getAccountSnapshots($uid, $account['name'], $account['currency_unit']) : [];
 $currencies = CURRENCIES;
 if (!isset($currencies[$form['currency']])) $currencies[$form['currency']] = $form['currency'];
 
@@ -78,7 +80,7 @@ page_header(($isNew ? '新增帳戶' : $account['name']) . '｜資產管理'); ?
           </select>
         </label>
         <label>幣別
-          <select class="input" name="currency" id="currency">
+          <select class="input" name="currency" id="currency" <?= $isNew ? '' : 'disabled' ?>>
             <?php foreach ($currencies as $k => $v): ?>
             <option value="<?= h($k) ?>" <?= $form['currency'] === $k ? 'selected' : '' ?>><?= h($v) ?></option>
             <?php endforeach; ?>
