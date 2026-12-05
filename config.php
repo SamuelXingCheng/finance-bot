@@ -32,7 +32,7 @@ function loadEnv($path = __DIR__ . '/.env') {
 loadEnv();
 
 // 必要設定
-$required = ['DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASS', 'APP_PASSWORD_HASH', 'APP_SECRET', 'OWNER_USER_ID'];
+$required = ['DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASS', 'APP_PASSWORD_HASH', 'OWNER_USER_ID'];
 $missing = array_filter($required, fn($k) => !defined($k) || constant($k) === '');
 if ($missing) {
     error_log('FATAL: Missing required .env keys: ' . implode(', ', $missing));

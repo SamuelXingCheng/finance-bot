@@ -14,4 +14,3 @@ if (strlen($password) < 8) {
     exit(1);
 }
 echo 'APP_PASSWORD_HASH=' . password_hash($password, PASSWORD_DEFAULT) . PHP_EOL;
-echo 'APP_SECRET=' . bin2hex(random_bytes(32)) . PHP_EOL;
