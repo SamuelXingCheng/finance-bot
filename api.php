@@ -1,550 +1,142 @@
 <?php
-// api.php
+// api.php — 個人資產管理 API（單一使用者）
 header('Content-Type: application/json; charset=utf-8');
-// 根據您的 LIFF 配置，可能需要修改允許的 Origin
-header('Access-Control-Allow-Origin: *'); 
-header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
-// 處理 OPTIONS 請求
+require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/src/Database.php';
+require_once __DIR__ . '/src/AuthService.php';
+require_once __DIR__ . '/src/AssetService.php';
+require_once __DIR__ . '/src/GeminiService.php';
+
+// CORS：只允許 .env 的 APP_ORIGIN；同網域部署時不需要
+if (APP_ORIGIN !== '') {
+    header('Access-Control-Allow-Origin: ' . APP_ORIGIN);
+    header('Vary: Origin');
+    header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+    header('Access-Control-Allow-Headers: Content-Type, Authorization');
+}
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
-    http_response_code(200);
-    exit();
+    http_response_code(204);
+    exit;
 }
 
-// ----------------------------------------------------
-// 1. 載入服務與環境
-// ----------------------------------------------------
-require_once 'config.php';
-require_once 'src/Database.php'; 
-require_once 'src/UserService.php'; 
-require_once 'src/AssetService.php'; 
-require_once 'src/TransactionService.php'; 
-require_once 'src/ExchangeRateService.php'; 
-require_once 'src/GeminiService.php';
-require_once 'src/CryptoService.php';
+function respond(array $body, int $code = 200): void {
+    http_response_code($code);
+    echo json_encode($body, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+    exit;
+}
 
-/**
- * LIFF 專用驗證函式
- */
-function verifyLineIdToken(string $idToken): ?string {
-    $url = 'https://api.line.me/oauth2/v2.1/verify';
-    $ch = curl_init($url);
-    
-    $data = http_build_query([
-        'id_token' => $idToken,
-        'client_id' => LINE_CHANNEL_ID 
-    ]);
+function jsonInput(): array {
+    $data = json_decode(file_get_contents('php://input'), true);
+    return is_array($data) ? $data : [];
+}
 
-    curl_setopt_array($ch, [
-        CURLOPT_POST => true,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
-        CURLOPT_POSTFIELDS => $data,
-    ]);
-    
-    $rawResponse = curl_exec($ch); 
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-    
-    $response = json_decode($rawResponse, true);
-
-    if ($httpCode !== 200 || !isset($response['sub'])) {
-        error_log("Token Verification Failed. HTTP Code: {$httpCode}. Raw Response: " . $rawResponse);
-        return null;
+function requirePost(): void {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        respond(['status' => 'error', 'message' => 'Method not allowed'], 405);
     }
-    
-    if (isset($response['sub']) && $response['aud'] === LINE_CHANNEL_ID) {
-        return $response['sub']; 
-    }
-    
-    error_log("Token Verification Failed. Channel ID Mismatch.");
-    return null;
 }
 
 try {
-    // ----------------------------------------------------
-    // 2. LIFF 身份驗證
-    // ----------------------------------------------------
-    $authHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
-    if (preg_match('/Bearer\s(\S+)/', $authHeader, $matches)) {
-        $idToken = $matches[1];
-    } else {
-        http_response_code(401);
-        echo json_encode(['status' => 'error', 'message' => 'Unauthorized: Missing or invalid token format.'], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-
-    $lineUserId = verifyLineIdToken($idToken);
-
-    if (!$lineUserId) {
-        http_response_code(401);
-        echo json_encode(['status' => 'error', 'message' => 'Unauthorized: Invalid ID Token.'], JSON_UNESCAPED_UNICODE); 
-        exit;
-    }
-
-    $userService = new UserService();
-    $dbUserId = $userService->findOrCreateUser($lineUserId);
-
-    // ----------------------------------------------------
-    // 3. 服務初始化
-    // ----------------------------------------------------
-    $db = Database::getInstance(); 
-    $assetService = new AssetService();
-    $transactionService = new TransactionService();
-
-    // ----------------------------------------------------
-    // 4. API 路由與分發
-    // ----------------------------------------------------
     $action = $_GET['action'] ?? '';
-    $response = ['status' => 'error', 'message' => 'Invalid action.'];
+    $auth = new AuthService();
+
+    // ---- 登入（不需 token）----
+    if ($action === 'login') {
+        requirePost();
+        $input = jsonInput();
+        if (!$auth->checkPassword((string)($input['password'] ?? ''))) {
+            sleep(1); // 減緩暴力嘗試
+            respond(['status' => 'error', 'message' => '密碼錯誤'], 401);
+        }
+        respond(['status' => 'success', 'data' => ['token' => $auth->issueToken()]]);
+    }
+
+    // ---- 其餘 API 都需要 token ----
+    $authHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+    $userId = null;
+    if (preg_match('/Bearer\s(\S+)/', $authHeader, $m)) {
+        $userId = $auth->verifyToken($m[1]);
+    }
+    if (!$userId) {
+        respond(['status' => 'error', 'message' => 'Unauthorized'], 401);
+    }
+
+    $assetService = new AssetService();
 
     switch ($action) {
-        
+
         case 'asset_summary':
-            $summary = $assetService->getNetWorthSummary($dbUserId); 
-            // 🟢 必備：告訴前端這個人是不是會員
-            $summary['is_premium'] = $userService->isPremium($dbUserId);
-            $response = ['status' => 'success', 'data' => $summary];
-            break;
+            respond(['status' => 'success', 'data' => $assetService->getNetWorthSummary($userId)]);
 
         case 'get_accounts':
-            $accounts = $assetService->getAccounts($dbUserId);
-            $response = ['status' => 'success', 'data' => $accounts];
-            break;
+            respond(['status' => 'success', 'data' => $assetService->getAccounts($userId)]);
+
+        case 'save_account':
+            requirePost();
+            $input = jsonInput();
+            $name = trim($input['name'] ?? '');
+            if ($name === '') {
+                respond(['status' => 'error', 'message' => '帳戶名稱不能為空'], 400);
+            }
+            $ok = $assetService->upsertAccountBalance(
+                $userId,
+                $name,
+                (float)($input['balance'] ?? 0),
+                $input['type'] ?? 'Cash',
+                $input['currency'] ?? 'TWD',
+                $input['date'] ?? date('Y-m-d')
+            );
+            respond($ok
+                ? ['status' => 'success', 'message' => '帳戶快照已儲存']
+                : ['status' => 'error', 'message' => '儲存失敗']);
 
         case 'delete_account':
-            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                http_response_code(405);
-                $response = ['status' => 'error', 'message' => 'Method not allowed'];
-                break;
+            requirePost();
+            $name = jsonInput()['name'] ?? '';
+            if ($name === '') {
+                respond(['status' => 'error', 'message' => '缺少帳戶名稱'], 400);
             }
-            $input = json_decode(file_get_contents('php://input'), true);
-            $name = $input['name'] ?? '';
-            
-            if (empty($name)) {
-                $response = ['status' => 'error', 'message' => '缺少帳戶名稱'];
-                break;
-            }
+            respond($assetService->deleteAccount($userId, $name)
+                ? ['status' => 'success', 'message' => "帳戶 [{$name}] 已刪除"]
+                : ['status' => 'error', 'message' => '刪除失敗']);
 
-            if ($assetService->deleteAccount($dbUserId, $name)) {
-                $response = ['status' => 'success', 'message' => "帳戶 [{$name}] 已刪除"];
-            } else {
-                $response = ['status' => 'error', 'message' => '刪除失敗'];
-            }
-            break;
-        
-        case 'save_account':
-            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                http_response_code(405); break;
-            }
-            $input = json_decode(file_get_contents('php://input'), true);
-            
-            $name = trim($input['name'] ?? '');
-            $type = $input['type'] ?? 'Cash';
-            $balance = (float)($input['balance'] ?? 0);
-            $currency = $input['currency'] ?? 'TWD';
-            
-            // 🟢 獲取快照日期，若無則預設今天
-            $date = $input['date'] ?? date('Y-m-d'); 
-
-            if (empty($name)) {
-                $response = ['status' => 'error', 'message' => '帳戶名稱不能為空'];
-                break;
-            }
-
-            // 🟢 傳入 date 參數
-            $success = $assetService->upsertAccountBalance($dbUserId, $name, $balance, $type, $currency, $date);
-
-            if ($success) {
-                $response = ['status' => 'success', 'message' => '帳戶快照已儲存'];
-            } else {
-                $response = ['status' => 'error', 'message' => '儲存失敗'];
-            }
-            break;
-        
         case 'asset_history':
             $range = $_GET['range'] ?? '1y';
-            
-            // 1. 執行查詢
-            $historyData = $assetService->getAssetHistory($dbUserId, $range);
-            
-            // 🟢 [除錯關鍵]：強制把「後端認定的 UserID」和「撈到的筆數」塞回去給前端
-            $historyData['debug_info'] = [
-                'resolved_user_id' => $dbUserId,  // 後端認為你是誰
-                'data_count' => count($historyData['labels'] ?? []), // 撈到幾筆資料
-                'server_time' => date('Y-m-d H:i:s')
-            ];
-            
-            $response = ['status' => 'success', 'data' => $historyData];
-            break;
-            
-        case 'monthly_expense_breakdown':
-            $totalExpense = $transactionService->getTotalExpenseByMonth($dbUserId); 
-            $totalIncome = $transactionService->getTotalIncomeByMonth($dbUserId);
-            $expenseBreakdown = $transactionService->getMonthlyBreakdown($dbUserId, 'expense'); 
-            $incomeBreakdown = $transactionService->getMonthlyBreakdown($dbUserId, 'income');
+            respond(['status' => 'success', 'data' => $assetService->getAssetHistory($userId, $range)]);
 
-            $response = [
-                'status' => 'success', 
-                'data' => [
-                    'total_expense' => $totalExpense,
-                    'total_income' => $totalIncome,
-                    'breakdown' => $expenseBreakdown,
-                    'income_breakdown' => $incomeBreakdown
-                ]
-            ];
-            break;
-            
-        case 'add_transaction':
-            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                $response = ['status' => 'error', 'message' => 'Method not allowed.'];
-                http_response_code(405); 
-                break;
-            }
-
-            $json_data = file_get_contents('php://input');
-            $data = json_decode($json_data, true);
-
-            $amount = filter_var($data['amount'] ?? 0, FILTER_VALIDATE_FLOAT);
-            $type = $data['type'] ?? '';
-            
-            if ($amount === false || $amount <= 0 || !in_array($type, ['income', 'expense'])) {
-                $response = ['status' => 'error', 'message' => '無效的金額或類型。'];
-                http_response_code(400);
-                break;
-            }
-
-            $success = $transactionService->addTransaction($dbUserId, $data);
-
-            if ($success) {
-                $response = ['status' => 'success', 'message' => '交易新增成功！'];
-            } else {
-                $response = ['status' => 'error', 'message' => '交易新增失敗'];
-            }
-            break;
-        
-        case 'analyze_portfolio':
-            // 🔴 1. 權限檢查
-            $isPremium = $userService->isPremium($dbUserId);
-            
-            if (!$isPremium) {
-                // 免費會員檢查用量
-                $limit = defined('LIMIT_HEALTH_CHECK_MONTHLY') ? LIMIT_HEALTH_CHECK_MONTHLY : 2;
-                $monthlyUsage = $userService->getMonthlyHealthCheckUsage($dbUserId);
-                
-                if ($monthlyUsage >= $limit) {
-                    $response = [
-                        'status' => 'error', 
-                        'message' => "🔒 免費版每月僅限 {$limit} 次 AI 健檢。\n請升級會員以解鎖無限次數。"
-                    ];
-                    break; // 中斷執行
-                }
-            }
-
-            // 2. 執行分析
-            $assetData = $assetService->getNetWorthSummary($dbUserId);
-            $monthlyIncome = $transactionService->getTotalIncomeByMonth($dbUserId);
-            $monthlyExpense = $transactionService->getTotalExpenseByMonth($dbUserId);
-            
-            $analysisData = [
-                'assets' => $assetData,
-                'flow' => [
-                    'income' => $monthlyIncome,
-                    'expense' => $monthlyExpense
-                ]
-            ];
-
-            $geminiService = new GeminiService();
-            $analysisText = $geminiService->analyzePortfolio($analysisData);
-            
-            // 🔴 3. 成功後記錄使用量
-            $userService->logApiUsage($dbUserId, 'health_check');
-
-            $response = ['status' => 'success', 'data' => $analysisText];
-            break;
-        
-        case 'trend_data':
-            $defaultStart = date('Y-m-01', strtotime('-1 year'));
-            $defaultEnd = date('Y-m-t');
-
-            $start = $_GET['start'] ?? $defaultStart;
-            $end = $_GET['end'] ?? $defaultEnd;
-            $mode = $_GET['mode'] ?? 'total';
-
-            // 🟢 限制邏輯：免費版強制鎖定日期範圍
-            $isPremium = $userService->isPremium($dbUserId);
-            
-            if (!$isPremium) {
-                // 免費版：最早只能查到 "3個月前" 的 1 號
-                $freeLimitDate = date('Y-m-01', strtotime('-3 months'));
-                
-                // 如果用戶請求的開始時間 "早於" 限制時間，強制覆寫
-                if ($start < $freeLimitDate) {
-                    $start = $freeLimitDate;
-                }
-            }
-
-            if ($mode === 'category') {
-                $trendData = $transactionService->getCategoryTrendData($dbUserId, $start, $end);
-            } else {
-                $trendData = $transactionService->getTrendData($dbUserId, $start, $end);
-            }
-            
-            $response = ['status' => 'success', 'data' => $trendData];
-            break;
-
-        case 'get_transactions':
-            $month = $_GET['month'] ?? date('Y-m'); 
-            $list = $transactionService->getTransactions($dbUserId, $month);
-            $response = ['status' => 'success', 'data' => $list];
-            break;
-
-        case 'delete_transaction':
-            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                http_response_code(405); break;
-            }
-            $input = json_decode(file_get_contents('php://input'), true);
-            $id = (int)($input['id'] ?? 0);
-            
-            if ($transactionService->deleteTransaction($dbUserId, $id)) {
-                $response = ['status' => 'success', 'message' => '刪除成功'];
-            } else {
-                $response = ['status' => 'error', 'message' => '刪除失敗'];
-            }
-            break;
-
-        case 'update_transaction':
-            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                http_response_code(405); break;
-            }
-            $input = json_decode(file_get_contents('php://input'), true);
-            $id = (int)($input['id'] ?? 0);
-            
-            if ($transactionService->updateTransaction($dbUserId, $id, $input)) {
-                $response = ['status' => 'success', 'message' => '更新成功'];
-            } else {
-                $response = ['status' => 'error', 'message' => '更新失敗'];
-            }
-            break;
-        
-        case 'create_crypto_order':
-            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                http_response_code(405); break;
-            }
-            $input = json_decode(file_get_contents('php://input'), true);
-            $email = trim($input['email'] ?? '');
-            
-            // 1. 基本驗證
-            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                $response = ['status' => 'error', 'message' => 'Email 格式不正確'];
-                break;
-            }
-
-            // 2. 檢查 API Key (從 config.php / .env 載入)
-            $apiKey = defined('NOWPAYMENTS_API_KEY') ? NOWPAYMENTS_API_KEY : getenv('NOWPAYMENTS_API_KEY');
-            if (!$apiKey) {
-                error_log("❌ Error: NOWPAYMENTS_API_KEY not defined.");
-                $response = ['status' => 'error', 'message' => '系統配置錯誤 (Missing API Key)'];
-                break;
-            }
-
-            // 3. 準備訂單參數
-            // 產生唯一訂單編號，避免重複
-            $orderId = 'PREMIUM_' . $dbUserId . '_' . time();
-            
-            // 設定 Webhook 回調網址 (請確認此網域是否正確指向您的伺服器)
-            $domain = 'https://finbot.tw'; // 🔴 請確認此網域
-            $webhookUrl = $domain . '/crypto_webhook.php';
-            $returnUrl = defined('LIFF_DASHBOARD_URL') ? LIFF_DASHBOARD_URL : 'https://line.me/';
-
-            $payload = [
-                'price_amount' => 3,        // 固定價格 3 USD
-                'price_currency' => 'usd',  // 計價單位
-                // 'pay_currency' => 'usdttrc20', // 可選：若不指定，使用者可在頁面上自選幣種 (推薦不指定)
-                'order_id' => $orderId,
-                'order_description' => $email, // 🔥 關鍵：將 Email 塞入訂單描述，Webhook 會回傳此欄位
-                'ipn_callback_url' => $webhookUrl,
-                'success_url' => $returnUrl,
-                'cancel_url' => $returnUrl
-            ];
-
-            // 4. 呼叫 NOWPayments Create Invoice API
-            $ch = curl_init('https://api.nowpayments.io/v1/invoice');
-            curl_setopt($ch, CURLOPT_HTTPHEADER, [
-                'x-api-key: ' . $apiKey,
-                'Content-Type: application/json'
-            ]);
-            curl_setopt($ch, CURLOPT_POST, 1);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload));
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-
-            $apiResponse = curl_exec($ch);
-            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            curl_close($ch);
-
-            $result = json_decode($apiResponse, true);
-
-            // 5. 處理回應
-            if ($httpCode === 200 && isset($result['invoice_url'])) {
-                $response = [
-                    'status' => 'success', 
-                    'data' => [
-                        'invoice_url' => $result['invoice_url'],
-                        'id' => $result['id']
-                    ]
-                ];
-            } else {
-                error_log("❌ NOWPayments API Error: " . $apiResponse);
-                $response = ['status' => 'error', 'message' => '建立加密貨幣訂單失敗，請稍後再試'];
-            }
-            break;
-        case 'link_bmc':
-            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                http_response_code(405); break;
-            }
-            $input = json_decode(file_get_contents('php://input'), true);
-            $email = trim($input['email'] ?? '');
-            
-            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                $response = ['status' => 'error', 'message' => 'Email 格式不正確'];
-                break;
-            }
-
-            if ($userService->linkBmcEmail($dbUserId, $email)) {
-                $response = ['status' => 'success', 'message' => '綁定成功，請前往付款'];
-            } else {
-                $response = ['status' => 'error', 'message' => '綁定失敗'];
-            }
-            break;
-        // 🟢 1. 獲取加密貨幣儀表板數據
-        case 'get_crypto_summary':
-            $cryptoService = new CryptoService();
-            $data = $cryptoService->getDashboardData($dbUserId);
-            $response = ['status' => 'success', 'data' => $data];
-            break;
-
-        // 🟢 2. 新增加密貨幣交易流水
-        case 'add_crypto_transaction':
-            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                http_response_code(405);
-                $response = ['status' => 'error', 'message' => 'Method not allowed'];
-                break;
-            }
-            
-            $input = json_decode(file_get_contents('php://input'), true);
-            $cryptoService = new CryptoService();
-            
-            if ($cryptoService->addTransaction($dbUserId, $input)) {
-                $response = ['status' => 'success', 'message' => '交易紀錄已新增'];
-            } else {
-                $response = ['status' => 'error', 'message' => '新增失敗，請檢查欄位'];
-            }
-            break;
-        
         case 'get_account_history':
             $accountName = $_GET['name'] ?? '';
-            if (empty($accountName)) {
-                $response = ['status' => 'error', 'message' => '缺少帳戶名稱'];
-                break;
+            if ($accountName === '') {
+                respond(['status' => 'error', 'message' => '缺少帳戶名稱'], 400);
             }
-            $history = $assetService->getAccountSnapshots($dbUserId, $accountName);
-            $response = ['status' => 'success', 'data' => $history];
-            break;
-        
+            respond(['status' => 'success', 'data' => $assetService->getAccountSnapshots($userId, $accountName)]);
+
         case 'delete_snapshot':
-            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                http_response_code(405); break;
-            }
-            $input = json_decode(file_get_contents('php://input'), true);
+            requirePost();
+            $input = jsonInput();
             $accountName = $input['account_name'] ?? '';
             $snapshotDate = $input['snapshot_date'] ?? '';
-            
-            if (empty($accountName) || empty($snapshotDate)) {
-                $response = ['status' => 'error', 'message' => '缺少帳戶名稱或快照日期'];
-                break;
+            if ($accountName === '' || $snapshotDate === '') {
+                respond(['status' => 'error', 'message' => '缺少帳戶名稱或快照日期'], 400);
             }
-            
-            if ($assetService->deleteSnapshot($dbUserId, $accountName, $snapshotDate)) {
-                $response = ['status' => 'success', 'message' => '歷史快照已刪除'];
-            } else {
-                $response = ['status' => 'error', 'message' => '刪除失敗'];
+            respond($assetService->deleteSnapshot($userId, $accountName, $snapshotDate)
+                ? ['status' => 'success', 'message' => '歷史快照已刪除']
+                : ['status' => 'error', 'message' => '刪除失敗']);
+
+        case 'analyze_portfolio':
+            $gemini = new GeminiService();
+            if (!$gemini->isConfigured()) {
+                respond(['status' => 'error', 'message' => '尚未設定 GEMINI_API_KEY']);
             }
-            break;
+            $text = $gemini->analyzePortfolio($assetService->getNetWorthSummary($userId));
+            respond(['status' => 'success', 'data' => $text]);
 
-        // 🟢 3. 校正加密貨幣餘額
-        case 'adjust_crypto_balance':
-            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                http_response_code(405); break;
-            }
-            $input = json_decode(file_get_contents('php://input'), true);
-            $symbol = $input['symbol'] ?? '';
-            $newBalance = $input['new_balance'] ?? null;
-            $date = $input['date'] ?? date('Y-m-d H:i:s'); // 🟢 接收日期參數
-
-            if (empty($symbol) || $newBalance === null) {
-                $response = ['status' => 'error', 'message' => '參數錯誤'];
-                break;
-            }
-
-            $cryptoService = new CryptoService();
-            // 🟢 傳入 date
-            if ($cryptoService->adjustBalance($dbUserId, $symbol, (float)$newBalance, $date)) {
-                $response = ['status' => 'success', 'message' => '快照已更新'];
-            } else {
-                $response = ['status' => 'error', 'message' => '更新失敗'];
-            }
-            break;
-
-        // 🟢 4. 獲取加密貨幣歷史趨勢
-        case 'get_crypto_history':
-            $range = $_GET['range'] ?? '1y';
-            $cryptoService = new CryptoService();
-            $chartData = $cryptoService->getHistoryChartData($dbUserId, $range);
-            $response = ['status' => 'success', 'data' => $chartData];
-            break;
-        
-        // 🟢 1. 新增：獲取用戶狀態 (用於前端判斷是否顯示引導頁)
-        case 'get_user_status':
-            // 注意：請確保 UserService.php 已新增 getUserStatus 方法
-            $status = $userService->getUserStatus($dbUserId);
-            $response = ['status' => 'success', 'data' => $status];
-            break;
-
-        // 🟢 2. 新增：提交引導資料並開通試用
-        case 'submit_onboarding':
-            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                http_response_code(405); 
-                $response = ['status' => 'error', 'message' => 'Method not allowed'];
-                break;
-            }
-            $input = json_decode(file_get_contents('php://input'), true);
-            
-            // A. 儲存用戶偏好 (目標、預算、提醒時間)
-            // 注意：請確保 UserService.php 已新增 updateUserProfile 方法
-            $userService->updateUserProfile($dbUserId, [
-                'financial_goal' => $input['goal'] ?? '',
-                'monthly_budget' => $input['budget'] ?? 0,
-                'reminder_time'  => $input['reminder_time'] ?? null
-            ]);
-
-            // B. 開通 7 天試用獎勵
-            // 注意：請確保 UserService.php 已新增 activateTrial 方法
-            $userService->activateTrial($dbUserId, 7);
-
-            $response = ['status' => 'success', 'message' => '歡迎加入 FinBot！試用已開通。'];
-            break;
-            
         default:
-            $response = ['status' => 'error', 'message' => 'Invalid action.'];
-            break;
+            respond(['status' => 'error', 'message' => 'Invalid action.'], 400);
     }
 
 } catch (Throwable $e) {
-    error_log("API Error: " . $e->getMessage());
-    $response = ['status' => 'error', 'message' => 'Server error occurred: ' . $e->getMessage()];
-    http_response_code(500);
+    error_log('API Error: ' . $e->getMessage());
+    respond(['status' => 'error', 'message' => 'Server error occurred.'], 500);
 }
-
-echo json_encode($response, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
-exit;

@@ -1,44 +1,67 @@
 // front-vue/src/utils/api.js
+// 個人登入：token 存在 localStorage，呼叫 API 時放在 Authorization header。
 
-// 🌟 修正點：使用 "賦值表達式" 確保 window.API_BASE_URL 被設定
-// 這樣寫：將字串賦值給 window.API_BASE_URL，同時也賦值給本地 const API_BASE_URL
-const API_BASE_URL = window.API_BASE_URL = 'https://finbot.tw/api.php'; 
-// (或是 '../api.php'，視您的部署路徑而定，建議寫完整網址以避免相對路徑問題)
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://finbot.tw/api.php';
+window.API_BASE_URL = API_BASE_URL;
+
+const TOKEN_KEY = 'finance_token';
+
+export function getToken() {
+    try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
+}
+
+export function setToken(token) {
+    try { localStorage.setItem(TOKEN_KEY, token); } catch { /* 無痕模式等情況 */ }
+}
+
+export function clearToken() {
+    try { localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+}
+
+export async function login(password) {
+    const response = await fetch(`${API_BASE_URL}?action=login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (response.ok && result.status === 'success') {
+        setToken(result.data.token);
+        return { ok: true };
+    }
+    return { ok: false, message: result.message || '登入失敗' };
+}
 
 /**
- * 核心 API 呼叫方法：自動附加 LIFF ID Token
+ * 帶 token 呼叫 API。token 失效時清掉並通知 App 回到登入畫面。
  */
-export async function fetchWithLiffToken(url, options = {}) {
-    if (typeof liff === 'undefined' || !liff.isLoggedIn()) {
+export async function fetchWithAuth(url, options = {}) {
+    const token = getToken();
+    if (!token) {
+        window.dispatchEvent(new Event('auth-expired'));
         return null;
     }
-    
-    const idToken = liff.getIDToken();
-    const defaultHeaders = { 
-        'Authorization': `Bearer ${idToken}`, 
-        'Content-Type': 'application/json' 
+
+    options.headers = {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        ...options.headers
     };
 
-    options.headers = { ...defaultHeaders, ...options.headers };
-    
-    // 建議：加上 try-catch 防止網絡錯誤導致崩潰
     try {
         const response = await fetch(url, options);
-
         if (response.status === 401) {
-            console.warn("Token 過期，重新登入");
-            liff.logout(); 
-            liff.login();
+            clearToken();
+            window.dispatchEvent(new Event('auth-expired'));
             return null;
         }
         return response;
     } catch (e) {
-        console.error("Network Error:", e);
+        console.error('Network Error:', e);
         return null;
     }
 }
 
-// ... numberFormat 和 generateColors 保持不變 ...
 export function numberFormat(number, decimals = 2, dec_point = '.', thousands_sep = ',') {
     number = (number + '').replace(/[^0-9+\-Ee.]/g, ' ');
     const n = !isFinite(+number) ? 0 : +number;
@@ -59,13 +82,4 @@ export function numberFormat(number, decimals = 2, dec_point = '.', thousands_se
         s[1] += new Array(prec - s[1].length + 1).join('0');
     }
     return s.join(dec);
-}
-
-export function generateColors(count) {
-    const colors = ['#FF6384', '#36A2EB', '#FFCE56', '#4BC0C0', '#9966FF', '#FF9F40', '#E7E9ED', '#4CAF50', '#F44336', '#2196F3'];
-    const result = [];
-    for (let i = 0; i < count; i++) {
-        result.push(colors[i % colors.length]);
-    }
-    return result;
 }

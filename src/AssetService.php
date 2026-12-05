@@ -1,12 +1,13 @@
 <?php
-// src/AssetService.php (最終修正版 - 歷史數據不覆蓋最新餘額)
+// src/AssetService.php
+// 帳戶與餘額快照。加密貨幣也是一般帳戶（type = Crypto，幣別填 BTC/ETH 等）。
 require_once __DIR__ . '/Database.php';
 require_once __DIR__ . '/ExchangeRateService.php';
 
 class AssetService {
     private $pdo;
     // 擴充允許的類型
-    private const VALID_TYPES = ['Cash', 'Investment', 'Liability', 'Stock', 'Bond'];
+    private const VALID_TYPES = ['Cash', 'Investment', 'Liability', 'Stock', 'Bond', 'Crypto'];
 
     public function __construct() {
         $this->pdo = Database::getInstance()->getConnection();
@@ -25,6 +26,7 @@ class AssetService {
             '投資' => 'Investment',
             '股票' => 'Stock', '證券' => 'Stock', '美股' => 'Stock', '台股' => 'Stock',
             '債券' => 'Bond', '債' => 'Bond',
+            '加密貨幣' => 'Crypto', '虛擬貨幣' => 'Crypto', '幣' => 'Crypto',
             '負債' => 'Liability', '房貸' => 'Liability', '車貸' => 'Liability',
             '卡債' => 'Liability', '借款' => 'Liability',
         ];
@@ -246,6 +248,7 @@ class AssetService {
             $totalBond = 0.0;
             $totalTwInvest = 0.0; 
             $totalOverseasInvest = 0.0; 
+            $totalCrypto = 0.0;
     
             foreach ($results as $row) {
                 $currency = $row['currency_unit'];
@@ -285,10 +288,14 @@ class AssetService {
                             $totalStock += $twdValue;
                         } elseif ($type === 'Bond') {
                             $totalBond += $twdValue;
+                        } elseif ($type === 'Crypto') {
+                            $totalCrypto += $twdValue;
                         }
 
-                        // 統計地區：非 TWD 皆視為海外投資
-                        if ($currency === 'TWD') {
+                        // 統計地區：非 TWD 皆視為海外投資（加密貨幣不算地區）
+                        if ($type === 'Crypto' || !$rateService->isFiat($currency)) {
+                            // 不列入地區配置
+                        } elseif ($currency === 'TWD') {
                             $totalTwInvest += $twdValue;
                         } else {
                             $totalOverseasInvest += $twdValue;
@@ -314,7 +321,8 @@ class AssetService {
                     'stock' => $totalStock,
                     'bond' => $totalBond,
                     'tw_invest' => $totalTwInvest,
-                    'overseas_invest' => $totalOverseasInvest 
+                    'overseas_invest' => $totalOverseasInvest,
+                    'crypto' => $totalCrypto
                 ]
             ];
         } catch (PDOException $e) {

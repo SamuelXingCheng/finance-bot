@@ -67,7 +67,7 @@
         </div>
 
         <div class="chart-card">
-          <h3>現金流配置 (現金 vs 投資)</h3>
+          <h3>現金 vs 投資</h3>
           <div class="chart-box">
             <canvas ref="allocationChartCanvas"></canvas>
           </div>
@@ -120,20 +120,6 @@
           </div>
         </div>
 
-        <div class="chart-card wide-card">
-          <div class="chart-header-row">
-            <h3>收支趨勢</h3>
-            <div class="date-controls">
-              <input type="date" v-model="trendFilter.start" class="date-input">
-              <span class="separator">~</span>
-              <input type="date" v-model="trendFilter.end" class="date-input">
-              <button @click="fetchTrendData" class="filter-btn">查詢</button>
-            </div>
-          </div>
-          <div class="chart-box-lg">
-            <canvas ref="trendChartCanvas"></canvas>
-          </div>
-        </div>
       </div>
 
       <div class="account-groups">
@@ -233,6 +219,7 @@
               <option value="Cash">現金/活存</option>
               <option value="Stock">股票 (台灣/海外)</option>
               <option value="Bond">債券</option>
+              <option value="Crypto">加密貨幣</option>
               <option value="Investment">其他投資</option>
               <option value="Liability">負債</option>
             </select>
@@ -270,18 +257,12 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed, nextTick } from 'vue'; // 新增 nextTick
-import { fetchWithLiffToken, numberFormat } from '@/utils/api'; 
-import { defineEmits } from 'vue';
+import { ref, onMounted, computed, nextTick } from 'vue';
+import { fetchWithAuth, numberFormat } from '@/utils/api';
 import Chart from 'chart.js/auto';
 import ChartDataLabels from 'chartjs-plugin-datalabels';
-import liff from '@line/liff';
-import { driver } from "driver.js";
-import "driver.js/dist/driver.css";
 
 Chart.register(ChartDataLabels);
-
-const emit = defineEmits(['refreshDashboard']);
 
 // 狀態變數
 const isHistoryModalOpen = ref(false);
@@ -299,6 +280,7 @@ const typeNameMap = {
     'Investment': '投資', 
     'Stock': '股票', 
     'Bond': '債券', 
+    'Crypto': '加密貨幣',
     'Liability': '負債' 
 };
 
@@ -307,7 +289,8 @@ const currencyList = [
   { code: 'JPY', name: '日圓 (JPY)' }, { code: 'CNY', name: '人民幣 (CNY)' },
   { code: 'EUR', name: '歐元 (EUR)' }, { code: 'USDT', name: '泰達幣 (USDT)' },
   { code: 'BTC', name: '比特幣 (BTC)' }, { code: 'ETH', name: '以太幣 (ETH)' },
-  { code: 'ADA', name: '艾達幣 (ADA)' },
+  { code: 'ADA', name: '艾達幣 (ADA)' }, { code: 'SOL', name: 'Solana (SOL)' },
+  { code: 'USDC', name: 'USD Coin (USDC)' },
 ];
 
 const chartData = ref({ 
@@ -315,10 +298,6 @@ const chartData = ref({
     stock: 0, bond: 0, tw_invest: 0, overseas_invest: 0 
 });
 const assetBreakdown = ref({}); 
-const trendFilter = ref({
-  start: new Date(new Date().setFullYear(new Date().getFullYear() - 1)).toISOString().substring(0, 10),
-  end: new Date().toISOString().substring(0, 10)
-});
 
 // Canvas Refs
 const allocationChartCanvas = ref(null);
@@ -327,7 +306,6 @@ const stockBondChartCanvas = ref(null);
 const currencyChartCanvas = ref(null);
 const holdingValueChartCanvas = ref(null);
 const netWorthChartCanvas = ref(null);
-const trendChartCanvas = ref(null);
 const assetHistoryChartCanvas = ref(null);
 let assetHistoryChart = null;
 const historyRange = ref('1y');
@@ -339,7 +317,6 @@ let stockBondChart = null;
 let currChart = null; 
 let holdingValueChart = null;
 let nwChart = null; 
-let trendChart = null;
 
 // Modal 與表單狀態
 const isModalOpen = ref(false);
@@ -361,10 +338,11 @@ const typeDisplayMap = {
     'Cash': '現金及活存',
     'Stock': '股票資產 (股權)',
     'Bond': '債券資產 (債權)',
-    'Investment': '其他投資及加密資產',
+    'Crypto': '加密貨幣',
+    'Investment': '其他投資',
     'Liability': '總負債'
 };
-const typeOrder = ['Cash', 'Stock', 'Bond', 'Investment', 'Liability'];
+const typeOrder = ['Cash', 'Stock', 'Bond', 'Crypto', 'Investment', 'Liability'];
 
 // 排序和分組
 const groupedAccounts = computed(() => {
@@ -391,64 +369,12 @@ const groupedAccounts = computed(() => {
     return result;
 });
 
-// 🌟 新增：導覽邏輯
-function runHasDataTutorial() {
-  // 檢查：如果 localStorage 已經有紀錄，代表看過了，直接跳出
-  if (localStorage.getItem('finbot_web_tutorial_seen')) return;
-
-  // 定義導覽步驟
-  const driverObj = driver({
-    showProgress: true,
-    nextBtnText: '下一步',
-    prevBtnText: '上一步',
-    doneBtnText: '開始使用',
-    steps: [
-      { 
-        popover: { 
-          title: '歡迎來到網頁版！👋', 
-          description: '發現您已經在聊天室建立過資料了！這裡可以讓您更詳細地管理資產。' 
-        } 
-      },
-      { 
-        element: '.account-card:first-child', // 指向列表中的第一個帳戶
-        popover: { 
-          title: '這是您的帳戶', 
-          description: '點擊這裡可以查看歷史快照，或是進行編輯。' 
-        } 
-      },
-      { 
-        element: '.add-btn', // 指向右上角的新增按鈕
-        popover: { 
-          title: '新增更多', 
-          description: '想要建立新的分類？點擊這裡新增。' 
-        } 
-      },
-      { 
-        element: '.charts-wrapper', // 指向圖表區
-        popover: { 
-          title: '自動化圖表', 
-          description: '系統會根據您的所有帳戶，自動計算並繪製資產分佈圖。' 
-        } 
-      }
-    ],
-    onDestroyed: () => {
-      // 🌟 結束後，寫入 localStorage，下次就不會再跳出來
-      localStorage.setItem('finbot_web_tutorial_seen', 'true');
-    }
-  });
-
-  // 稍微延遲一點點，確保 DOM 已經渲染完成
-  setTimeout(() => {
-    driverObj.drive();
-  }, 800);
-}
-
-// --- 歷史快照功能 (邏輯保持不變) ---
+// --- 歷史快照功能 ---
 async function fetchAccountHistory(name) {
     historyLoading.value = true;
     currentAccountName.value = name;
     try {
-        const response = await fetchWithLiffToken(
+        const response = await fetchWithAuth(
             `${window.API_BASE_URL}?action=get_account_history&name=${encodeURIComponent(name)}`
         );
         if (response && response.ok) {
@@ -470,7 +396,7 @@ async function fetchAccountHistory(name) {
 
 async function handleDeleteSnapshot(accountName, snapshotDate) {
     if (!confirm(`確定要刪除帳戶 [${accountName}] 在 ${snapshotDate} 的歷史快照嗎？\n此操作不可逆，且會影響歷史圖表。`)) return;
-    const response = await fetchWithLiffToken(`${window.API_BASE_URL}?action=delete_snapshot`, {
+    const response = await fetchWithAuth(`${window.API_BASE_URL}?action=delete_snapshot`, {
         method: 'POST', body: JSON.stringify({ account_name: accountName, snapshot_date: snapshotDate })
     });
     if (response && response.ok) {
@@ -519,7 +445,7 @@ async function fetchAssetHistory(range = '1y') {
     // 如果沒有帳戶，不抓圖表
     if (accounts.value.length === 0) return;
     historyRange.value = range;
-    const response = await fetchWithLiffToken(`${window.API_BASE_URL}?action=asset_history&range=${range}`);
+    const response = await fetchWithAuth(`${window.API_BASE_URL}?action=asset_history&range=${range}`);
     if (response && response.ok) {
         const result = await response.json();
         if (result.status === 'success') {
@@ -557,15 +483,15 @@ function handleCurrencyChange() {
     } else {
         isCustomCurrency.value = false; form.value.currency = currencySelectValue.value;
     }
+    // 新增帳戶時，選了加密貨幣就自動把類型設成「加密貨幣」
+    if (!isEditMode.value && form.value.currency && !fiatCurrencies.includes(form.value.currency)) {
+        form.value.type = 'Crypto';
+    }
 }
 function resetCurrency() { isCustomCurrency.value = false; currencySelectValue.value = 'TWD'; form.value.currency = 'TWD'; }
 function forceUppercase() { form.value.currency = form.value.currency.toUpperCase(); }
 
 function openModal(account = null) {
-  if (!liff.isLoggedIn()) {
-      liff.login({ redirectUri: window.location.href });
-      return;
-  }
   const today = new Date().toISOString().substring(0, 10);
   if (account) {
     isEditMode.value = true;
@@ -583,7 +509,7 @@ function closeModal() { isModalOpen.value = false; }
 
 async function handleSave() {
   isSaving.value = true;
-  const response = await fetchWithLiffToken(`${window.API_BASE_URL}?action=save_account`, { method: 'POST', body: JSON.stringify(form.value) });
+  const response = await fetchWithAuth(`${window.API_BASE_URL}?action=save_account`, { method: 'POST', body: JSON.stringify(form.value) });
   if (response && response.ok) {
     const result = await response.json();
     if (result.status === 'success') {
@@ -594,9 +520,7 @@ async function handleSave() {
         await nextTick(); 
         fetchChartData(); 
         fetchAssetHistory();
-        fetchTrendData();
       }
-      emit('refreshDashboard');
     } else {
       alert('儲存失敗：' + result.message);
     }
@@ -613,7 +537,7 @@ async function fetchAccounts() {
       loading.value = true;
   }
   try {
-    const response = await fetchWithLiffToken(`${window.API_BASE_URL}?action=get_accounts`);
+    const response = await fetchWithAuth(`${window.API_BASE_URL}?action=get_accounts`);
     if (response && response.ok) {
         const result = await response.json();
         if (result.status === 'success') {
@@ -622,9 +546,7 @@ async function fetchAccounts() {
             if (accounts.value.length > 0) {
                 await nextTick(); // 確保 DOM 渲染完畢
                 fetchChartData();
-                fetchTrendData();
                 fetchAssetHistory();
-                runHasDataTutorial();
             }
         }
     }
@@ -637,15 +559,15 @@ async function fetchAccounts() {
 
 async function handleDelete(name) {
   if (!confirm(`確定要刪除 [${name}] 嗎？這會清除該帳戶所有歷史快照和資產紀錄。`)) return;
-  const response = await fetchWithLiffToken(`${window.API_BASE_URL}?action=delete_account`, { method: 'POST', body: JSON.stringify({ name: name }) });
+  const response = await fetchWithAuth(`${window.API_BASE_URL}?action=delete_account`, { method: 'POST', body: JSON.stringify({ name: name }) });
   if (response && response.ok) {
-      fetchAccounts(); emit('refreshDashboard');
+      fetchAccounts();
   }
 }
 
 async function fetchChartData() {
   if (accounts.value.length === 0) return;
-  const response = await fetchWithLiffToken(`${window.API_BASE_URL}?action=asset_summary`);
+  const response = await fetchWithAuth(`${window.API_BASE_URL}?action=asset_summary`);
   if (response && response.ok) {
       const result = await response.json();
       if (result.status === 'success') {
@@ -656,34 +578,20 @@ async function fetchChartData() {
   }
 }
 
-async function fetchTrendData() {
-  if (accounts.value.length === 0) return;
-  const { start, end } = trendFilter.value;
-  const response = await fetchWithLiffToken(`${window.API_BASE_URL}?action=trend_data&start=${start}&end=${end}`);
-  if (response && response.ok) {
-      const result = await response.json();
-      if (result.status === 'success') renderTrendChart(result.data);
-  }
-}
-
 async function fetchAIAnalysis() {
-    if (!liff.isLoggedIn()) { liff.login({ redirectUri: window.location.href }); return; }
     aiLoading.value = true;
-    const response = await fetchWithLiffToken(`${window.API_BASE_URL}?action=analyze_portfolio`);
+    const response = await fetchWithAuth(`${window.API_BASE_URL}?action=analyze_portfolio`);
     if (response && response.ok) {
         const result = await response.json();
         if (result.status === 'success') aiAnalysis.value = result.data;
-        else {
-            if (result.message && result.message.includes('免費版')) aiAnalysis.value = result.message; 
-            else aiAnalysis.value = "AI 回傳錯誤: " + result.message;
-        }
+        else aiAnalysis.value = "AI 回傳錯誤: " + result.message;
     } else {
         aiAnalysis.value = "連線失敗。";
     }
     aiLoading.value = false;
 }
 
-// --- 圖表渲染函式 (內容保持不變，略為縮減排版) ---
+// --- 圖表渲染函式 ---
 function renderAllocationChart() {
     if (allocChart) allocChart.destroy();
     const total = chartData.value.cash + chartData.value.investment;
@@ -740,16 +648,6 @@ function renderNetWorthChart() {
         options: { indexAxis: 'y', plugins: { legend: { display: false }, datalabels: { display: false } }, scales: { x: { display: false }, y: { grid: { display: false } } } }
     });
 }
-function renderTrendChart(data) {
-    if (trendChart) trendChart.destroy();
-    if (!trendChartCanvas.value) return;
-    const labels = Object.keys(data); const incomes = labels.map(m => data[m].income); const expenses = labels.map(m => data[m].expense);
-    trendChart = new Chart(trendChartCanvas.value, {
-        type: 'line', data: { labels: labels, datasets: [ { label: '收入', data: incomes, borderColor: '#8fbc8f', backgroundColor: 'rgba(143, 188, 143, 0.1)', tension: 0.3, fill: true }, { label: '支出', data: expenses, borderColor: '#d67a7a', backgroundColor: 'rgba(214, 122, 122, 0.1)', tension: 0.3, fill: true } ] },
-        options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'top' }, tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: NT$ ${numberFormat(ctx.raw, 0)}` } }, datalabels: { display: false } }, scales: { y: { beginAtZero: true, grid: { color: '#f0f0f0' }, ticks: { callback: (val) => 'NT$' + numberFormat(val, 0) } }, x: { grid: { display: false } } } }
-    });
-}
-
 function getTypeClass(type) { return type === 'Liability' ? 'badge-debt' : 'badge-asset'; }
 
 onMounted(() => {
