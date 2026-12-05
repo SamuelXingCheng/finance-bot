@@ -13,6 +13,7 @@
 // 之後改了這段程式，要用「管理部署作業 → 編輯 → 新版本」才會生效，網址不變。
 
 var SHEET_NAME = '交易';
+var ITEMS_SHEET = '品項明細';   // 選用：一張收據裡的每個品項，用「交易ID」對應到交易
 var TZ = 'Asia/Tokyo';
 
 function doGet(e) {
@@ -48,7 +49,29 @@ function doGet(e) {
   });
   return out_({ ok: true, generated: new Date().toISOString(),
                 fields: ['id', 'date', 'store', 'item', 'category', 'subcategory', 'payment', 'source', 'jpy'],
-                rows: rows });
+                rows: rows,
+                item_fields: ['txid', 'name', 'subcategory', 'paid', 'discount'],
+                items: items_() });
+}
+
+// 品項明細：沒有這個分頁、或欄位不齊，就回傳空陣列（消費頁照常運作，只是沒有品項可展開）
+function items_() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ITEMS_SHEET);
+  if (!sh) return [];
+  var v = sh.getDataRange().getValues();
+  var head = v.shift().map(String);
+  var c = { tx: head.indexOf('交易ID'), name: head.indexOf('品項名稱'), sub: head.indexOf('子分類'),
+            paid: head.indexOf('實付金額'), disc: head.indexOf('折扣') };
+  if (c.tx < 0 || c.name < 0 || c.paid < 0) return [];
+  var out = [];
+  v.forEach(function (r) {
+    if (!r[c.tx] || !r[c.name]) return;
+    var paid = Number(String(r[c.paid]).replace(/,/g, ''));
+    if (!isFinite(paid)) return;
+    var disc = c.disc >= 0 ? String(r[c.disc]).trim() : '';
+    out.push([String(r[c.tx]), String(r[c.name]), c.sub >= 0 ? String(r[c.sub]) : '', Math.round(paid), disc === '-' ? '' : disc]);
+  });
+  return out;
 }
 
 function out_(obj) {
