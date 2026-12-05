@@ -49,6 +49,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $symbol = strtoupper(trim((string)($_POST['symbol'] ?? '')));
     $qty = $_POST['quantity'] ?? '';
     $cost = trim((string)($_POST['cost_basis'] ?? ''));
+    $loanRate = trim((string)($_POST['loan_rate'] ?? ''));
+    $loanPay = trim((string)($_POST['loan_payment'] ?? ''));
 
     if ($saveName === '') $error = '請填帳戶名稱';
     elseif (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) $error = '日期格式不對';
@@ -56,6 +58,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif ($useShares && !preg_match('/^[A-Z0-9.\-^=]{1,20}$/', $symbol)) $error = '請填股票代號，例如 2330、0050、AAPL';
     elseif ($useShares && (!is_numeric($qty) || (float)$qty <= 0)) $error = '股數要是大於 0 的數字';
     elseif ($useShares && $cost !== '' && !is_numeric($cost)) $error = '成本要是數字';
+    elseif ($type === 'Liability' && $loanRate !== '' && (!is_numeric($loanRate) || (float)$loanRate < 0 || (float)$loanRate > 100)) $error = '年利率要是 0～100 的數字';
+    elseif ($type === 'Liability' && $loanPay !== '' && (!is_numeric($loanPay) || (float)$loanPay < 0)) $error = '每月還款要是數字';
 
     if (!$error && $useShares) {
         // 用最新股價算市值；抓不到股價時才用手填的市值
@@ -73,6 +77,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $useShares
                 ? $assetService->setHolding($uid, $saveName, $currency, $symbol, (float)$qty, $cost === '' ? 0 : (float)$cost)
                 : $assetService->setHolding($uid, $saveName, $currency, '', 0, 0);
+            if ($type === 'Liability' && ($loanRate !== '' || $loanPay !== '')) {
+                $assetService->setLoanTerms($uid, $saveName, $currency, $loanRate === '' ? 0 : (float)$loanRate, $loanPay === '' ? 0 : (float)$loanPay);
+            } else {
+                $assetService->setLoanTerms($uid, $saveName, $currency, null, null);
+            }
             flash("已儲存「{$saveName}」");
             redirect('index.php');
         } else $error = '儲存失敗';
@@ -80,6 +89,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $isNew = !$account;
+$terms = $account ? ($assetService->getLoanTerms($uid)[$account['name'] . '|' . $account['currency_unit']] ?? null) : null;
 $form = [
     'name' => $_POST['name'] ?? ($account['name'] ?? ''),
     'type' => $_POST['type'] ?? ($account['type'] ?? 'Cash'),
@@ -90,6 +100,8 @@ $form = [
     'symbol' => $_POST['symbol'] ?? ($account['symbol'] ?? ''),
     'quantity' => $_POST['quantity'] ?? (($account['quantity'] ?? 0) > 0 ? (float)$account['quantity'] : ''),
     'cost_basis' => $_POST['cost_basis'] ?? (($account['cost_basis'] ?? 0) > 0 ? (float)$account['cost_basis'] : ''),
+    'loan_rate' => $_POST['loan_rate'] ?? ($terms ? $terms['rate'] + 0 : ''),
+    'loan_payment' => $_POST['loan_payment'] ?? ($terms && $terms['payment'] > 0 ? $terms['payment'] + 0 : ''),
 ];
 $snapshots = $account ? $assetService->getAccountSnapshots($uid, $account['name'], $account['currency_unit']) : [];
 $currencies = CURRENCIES;
@@ -142,6 +154,13 @@ page_header(($isNew ? '新增帳戶' : $account['name']) . '｜資產管理'); ?
           <?php endif; ?>
         </div>
         <?php endif; ?>
+      </div>
+      <div id="loan-box" class="shares-box">
+        <div class="row">
+          <label>年利率（%，選填）<input class="input" name="loan_rate" type="number" step="any" min="0" max="100" inputmode="decimal" value="<?= h($form['loan_rate']) ?>" placeholder="例如 3.88"></label>
+          <label>每月還款（選填）<input class="input" name="loan_payment" type="number" step="any" min="0" inputmode="decimal" value="<?= h($form['loan_payment']) ?>" placeholder="只繳利息就留空"></label>
+        </div>
+        <p class="muted small">現金流頁用這兩格算每月利息和本金。每月還款留空代表只繳利息（例如股票質押）。</p>
       </div>
       <div class="row">
         <label><span id="balance-label">餘額</span><input class="input" name="balance" id="balance" type="number" step="any" inputmode="decimal" value="<?= h($form['balance']) ?>" <?= $isNew ? '' : 'autofocus' ?>></label>
@@ -215,6 +234,7 @@ page_header(($isNew ? '新增帳戶' : $account['name']) . '｜資產管理'); ?
     function sync() {
       var canShares = HOLD.indexOf(type.value) !== -1, on = canShares && use.checked;
       box.hidden = !canShares;
+      document.getElementById('loan-box').hidden = type.value !== 'Liability';
       box.querySelectorAll('.shares-only').forEach(function (e) { e.hidden = !on; });
       lbl.textContent = on ? '市值（抓不到股價時才需要填）' : '餘額';
       bal.required = !on;

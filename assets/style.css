@@ -389,3 +389,26 @@ a { color: var(--accent); }
 #prem-card .hero-sub { margin-bottom: 14px; }
 .prem-pol { margin-top: 6px; }
 #o-prem > li { padding-bottom: 6px; }
+
+/* 現金流頁 */
+.cf-up { color: var(--up); }
+.cf-down { color: var(--down); }
+.cf-sub { flex-wrap: wrap; row-gap: 10px; }
+.cf-controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.cf-rate { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--text-secondary); }
+.cf-rate .input { width: 96px; padding: 4px 8px; }
+.cf-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 6px; }
+.cf-legend .ln { display: inline-block; width: 16px; height: 2px; vertical-align: middle; margin-right: 6px; border-radius: 1px; }
+.cf-legend .ln-a { background: var(--text-secondary); }
+.cf-legend .ln-b { background: var(--accent); }
+.cf-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; }
+.cf-row { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 0.9rem; }
+.cf-row:last-child { border-bottom: none; }
+.cf-row strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cf-name { min-width: 0; }
+.cf-name .tag { margin-left: 2px; }
+.cf-later { opacity: 0.6; }
+.cf-total { font-weight: 600; }
+.cf-warn { margin: 0; padding-left: 18px; font-size: 0.85rem; color: var(--warn-text); display: flex; flex-direction: column; gap: 4px; }
+#c-end { flex-wrap: wrap; row-gap: 10px; }
+.card-head h3 { flex: none; }

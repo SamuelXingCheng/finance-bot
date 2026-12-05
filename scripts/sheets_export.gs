@@ -55,7 +55,7 @@ function doGet(e) {
                 rows: rows,
                 item_fields: ['txid', 'name', 'subcategory', 'paid', 'discount', 'list', 'tax', 'jp'],
                 items: items_(),
-                fixed_fields: ['item', 'flow', 'category', 'subcategory', 'frequency', 'amount', 'currency', 'vendor', 'code'],
+                fixed_fields: ['item', 'flow', 'category', 'subcategory', 'frequency', 'amount', 'currency', 'vendor', 'code', 'start', 'end', 'certainty'],
                 fixed: fixed_(),
                 rates: rates_() });
 }
@@ -70,13 +70,19 @@ function fixed_() {
             freq: head.indexOf('頻率'), amt: head.indexOf('帳單金額'), cur: head.indexOf('幣別') };
   for (var k in c) if (c[k] < 0) return [];
   var vi = head.indexOf('供應商／方案'), ci = head.indexOf('契約末四碼');   // 選用
+  var si = head.indexOf('開始月'), ei = head.indexOf('結束月'), qi = head.indexOf('確定度');   // 選用（收入預估用）
+  var ym = function (i, r) {
+    if (i < 0 || r[i] === '' || r[i] === null) return '';
+    return r[i] instanceof Date ? Utilities.formatDate(r[i], TZ, 'yyyy-MM') : String(r[i]).trim().replace('/', '-').slice(0, 7);
+  };
   var out = [];
   v.forEach(function (r) {
     if (!r[c.item]) return;
     var a = Number(String(r[c.amt]).replace(/,/g, ''));
     if (!isFinite(a)) return;
     out.push([String(r[c.item]), String(r[c.flow]), String(r[c.cat]), String(r[c.sub]), String(r[c.freq]), a, String(r[c.cur]),
-              vi >= 0 ? String(r[vi]).trim() : '', ci >= 0 ? String(r[ci]).trim() : '']);
+              vi >= 0 ? String(r[vi]).trim() : '', ci >= 0 ? String(r[ci]).trim() : '',
+              ym(si, r), ym(ei, r), qi >= 0 ? String(r[qi]).trim() : '']);
   });
   return out;
 }
