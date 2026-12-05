@@ -365,9 +365,18 @@ if (!$rows): ?>
     }
 
     function renderDiscount(m) {
-      var src = flat.filter(function (i) { return i.m === m && i.disc && i.list > 0; });
-      src.forEach(function (i) { i.save = Math.max(0, i.list - (i.paid - i.tax)); });
-      var save = src.reduce(function (s, i) { return s + i.save; }, 0), listSum = src.reduce(function (s, i) { return s + i.list; }, 0);
+      // 牌價欄記的是折後單價，原價寫在品名「(原價N)」裡；有寫原價就用它，沒有才退回牌價欄。
+      flat.forEach(function (i) {
+        if (i.orig !== undefined) return;
+        var mo = /原價\s*([\d,]+)/.exec(i.name), mq = /[×x]\s*(\d+)/.exec(i.name);
+        i.orig = mo ? parseInt(mo[1].replace(/,/g, ''), 10) * (mq ? parseInt(mq[1], 10) : 1) : 0;
+      });
+      var src = flat.filter(function (i) { return i.m === m && i.disc && (i.orig > 0 || i.list > 0); });
+      src.forEach(function (i) {
+        i.base = i.orig > 0 ? i.orig : i.list;
+        i.save = Math.max(0, i.base - (i.paid - i.tax));
+      });
+      var save = src.reduce(function (s, i) { return s + i.save; }, 0), listSum = src.reduce(function (s, i) { return s + i.base; }, 0);
       $('disc-note').textContent = flat.some(function (i) { return i.m === m; }) ? '' : '這個月沒有品項資料';
       $('disc-sum').innerHTML = '<div><span class="muted">折扣品項</span><strong>' + src.length + ' 個</strong></div>' +
         '<div><span class="muted">省下約</span><strong>' + yen(save) + '</strong></div>' +
