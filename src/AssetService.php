@@ -95,9 +95,9 @@ class AssetService {
     }
 
     /**
-     * 🟢 優化版：取得歷史淨值趨勢 (每日重播計算，但長週期只取每月 1/15 號顯示)
+     * 取得歷史淨值趨勢（每日重播計算；長週期只取每月 1/15 號，$daily=true 時回傳每一天）
      */
-    public function getAssetHistory(int $userId, string $range = '1y'): array {
+    public function getAssetHistory(int $userId, string $range = '1y', bool $daily = false): array {
         // 1. 計算查詢範圍
         $now = new DateTime();
         $today = $now->format('Y-m-d');
@@ -179,7 +179,7 @@ class AssetService {
                     $shouldRecord = true;
 
                     // 🟢 針對長週期 (6m, 1y) 實施減量：只取 1號、15號、以及今天
-                    if ($range !== '1m') {
+                    if ($range !== '1m' && !$daily) {
                         $shouldRecord = ($dayOfMonth === '01' || $dayOfMonth === '15' || $currentDate === $today || $currentDate === $firstDateInData);
                     }
 
