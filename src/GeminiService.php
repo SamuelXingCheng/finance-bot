@@ -17,6 +17,36 @@ class GeminiService {
     }
 
     /**
+     * 依「程式算好的」變動明細，用白話說明淨值為什麼上升或下降。
+     * $typeNames: 類型代碼 => 中文名稱；$label: 例如「近 6 個月」
+     */
+    public function analyzeChange(array $b, string $label, array $typeNames): string {
+        $n = fn($x) => ($x < 0 ? '-' : '') . number_format(abs($x));
+        $sg = fn($x) => ($x >= 0 ? '+' : '-') . number_format(abs($x));
+        $lines = [];
+        foreach ($b['by_type'] as $t => $v) {
+            if (abs($v['delta']) < 1 && abs($v['start']) < 1) continue;
+            $lines[] = '- ' . ($typeNames[$t] ?? $t) . ': ' . $n($v['start']) . ' -> ' . $n($v['end']) . '（' . $sg($v['delta']) . '）';
+        }
+        $mov = [];
+        foreach ($b['movers'] as $m) {
+            $mov[] = '- ' . $m['name'] . '（' . ($typeNames[$m['type']] ?? $m['type']) . ($m['holding'] ? '，以股數記錄' : '') . '）: '
+                   . $n($m['start']) . ' -> ' . $n($m['end']) . '（' . $sg($m['delta']) . '）' . ($m['is_new'] ? '，期間內新增的帳戶' : '');
+        }
+        $short = $b['shortened'] ? "（注意：歷史資料從 {$b['first_date']} 才開始，所以實際比較區間比「{$label}」短）" : '';
+        $prompt = "以下是個人資產在「{$label}」的變動（單位：新台幣，期間 {$b['start_date']} 到 {$b['end_date']}）{$short}。\n"
+            . "淨值: " . $n($b['net_start']) . ' -> ' . $n($b['net_end']) . '（' . $sg($b['net_change']) . "）\n\n"
+            . "各類型變動（負債以負數表示，所以負債減少會讓淨值上升）:\n" . implode("\n", $lines) . "\n\n"
+            . "變動最大的帳戶:\n" . ($mov ? implode("\n", $mov) : '- 無') . "\n\n"
+            . "請用繁體中文、條列式，300 字以內，說明淨值上升或下降主要是哪些項目造成的，依影響大小排序。\n"
+            . "規則：只能使用上面給的數字，不要自己再計算或推測沒有給的數字；不要加表情符號；不要給買賣或投資建議。\n"
+            . "說明限制：以股數記錄的股票，市值變動可能來自股價漲跌，也可能是買賣股數，這份資料分不出來，請用「市值變動」這種說法；"
+            . "匯率本身的變動沒有計入（起點和現在都用現在的匯率換算）。\n"
+            . "最後加上：（以上為 AI 整理，僅供參考，非投資建議。）";
+        return $this->generate($prompt);
+    }
+
+    /**
      * 依資產負債數據產生健檢文字
      */
     public function analyzePortfolio(array $assetData): string {
@@ -47,6 +77,10 @@ class GeminiService {
 不要加表情符號。最後加上：（以上為 AI 整理，僅供參考，非投資建議。）
 EOD;
 
+        return $this->generate($prompt);
+    }
+
+    protected function generate(string $prompt): string {
         $payload = [
             'contents' => [['role' => 'user', 'parts' => [['text' => $prompt]]]]
         ];

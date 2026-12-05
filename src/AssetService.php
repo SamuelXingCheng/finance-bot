@@ -379,6 +379,70 @@ class AssetService {
         return $rows;
     }
 
+    /**
+     * 某段期間淨值變動的來源（全部由程式計算，不交給 AI）。
+     * 起點用「該日期或之前最近一筆快照」，起點和現在都用現在的匯率換算，所以匯率本身的變動不計入。
+     * 資料比要求的起點晚才開始時，起點縮短成第一筆資料那天（shortened = true）。
+     * 回傳 ok=false 時 reason 說明原因。
+     */
+    public function getChangeBreakdown(int $userId, array $accounts, string $range): array {
+        $modifier = ['1m' => '-1 month', '6m' => '-6 months', '1y' => '-1 year'][$range] ?? '-1 month';
+        $requested = date('Y-m-d', strtotime($modifier));
+        $today = date('Y-m-d');
+        try {
+            $st = $this->pdo->prepare("SELECT MIN(snapshot_date) FROM account_balance_history WHERE user_id = ?");
+            $st->execute([$userId]);
+            $firstDate = $st->fetchColumn();
+            if (!$firstDate) return ['ok' => false, 'reason' => '還沒有歷史快照'];
+            $start = max($requested, $firstDate);
+            if ($start >= $today) return ['ok' => false, 'reason' => '歷史資料不到一天，還不能比較'];
+
+            $st = $this->pdo->prepare("SELECT h.account_name, h.currency_unit, h.balance
+                FROM account_balance_history h
+                JOIN (SELECT account_name, currency_unit, MAX(snapshot_date) d FROM account_balance_history
+                      WHERE user_id = ? AND snapshot_date <= ? GROUP BY account_name, currency_unit) m
+                  ON m.account_name = h.account_name AND m.currency_unit = h.currency_unit AND m.d = h.snapshot_date
+                WHERE h.user_id = ? ORDER BY h.id");
+            $st->execute([$userId, $start, $userId]);
+            $base = [];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $base[$r['account_name'] . '|' . strtoupper($r['currency_unit'])] = (float)$r['balance'];
+        } catch (PDOException $e) {
+            error_log('getChangeBreakdown failed: ' . $e->getMessage());
+            return ['ok' => false, 'reason' => '讀取歷史資料失敗'];
+        }
+
+        $rates = new ExchangeRateService();
+        $usdTwd = $rates->getUsdTwdRate();
+        $byType = []; $movers = []; $netStart = 0.0; $netEnd = 0.0;
+        foreach ($accounts as $a) {
+            $sign = $a['type'] === 'Liability' ? -1 : 1;
+            $key = $a['name'] . '|' . strtoupper($a['currency_unit']);
+            $isNew = !array_key_exists($key, $base);
+            $startTwd = $isNew ? 0.0 : round($base[$key] * $rates->getRateToUSD($a['currency_unit']) * $usdTwd) * $sign;
+            $endTwd = (float)$a['twd_value'] * $sign;
+            $type = in_array($a['type'], self::VALID_TYPES, true) ? $a['type'] : 'Investment';
+            $byType[$type] = $byType[$type] ?? ['start' => 0.0, 'end' => 0.0];
+            $byType[$type]['start'] += $startTwd;
+            $byType[$type]['end'] += $endTwd;
+            $netStart += $startTwd; $netEnd += $endTwd;
+            if (abs($endTwd - $startTwd) >= 1) {
+                $movers[] = ['name' => $a['name'], 'currency' => $a['currency_unit'], 'type' => $type, 'holding' => !empty($a['holding']),
+                             'start' => $startTwd, 'end' => $endTwd, 'delta' => $endTwd - $startTwd, 'is_new' => $isNew];
+            }
+        }
+        foreach ($byType as $t => &$v) $v['delta'] = $v['end'] - $v['start'];
+        unset($v);
+        uasort($byType, fn($x, $y) => abs($y['delta']) <=> abs($x['delta']));
+        usort($movers, fn($x, $y) => abs($y['delta']) <=> abs($x['delta']));
+
+        return [
+            'ok' => true, 'range' => $range, 'start_date' => $start, 'end_date' => $today,
+            'shortened' => $firstDate > $requested, 'first_date' => $firstDate,
+            'net_start' => $netStart, 'net_end' => $netEnd, 'net_change' => $netEnd - $netStart,
+            'by_type' => $byType, 'movers' => array_slice($movers, 0, 5),
+        ];
+    }
+
     public static function isHolding(array $a): bool {
         return trim((string)($a['symbol'] ?? '')) !== '' && (float)($a['quantity'] ?? 0) > 0;
     }

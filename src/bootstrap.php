@@ -26,6 +26,7 @@ const CURRENCIES = [
     'BTC' => '比特幣 BTC', 'ETH' => '以太幣 ETH', 'USDT' => 'USDT', 'USDC' => 'USDC', 'SOL' => 'SOL', 'ADA' => 'ADA',
 ];
 const STALE_DAYS = 30;
+const CHANGE_LABELS = ['1m' => '近 1 個月', '6m' => '近 6 個月', '1y' => '近 1 年'];
 // 可以用「代號＋股數」記錄的類型
 const HOLDING_TYPES = ['Stock', 'Bond', 'Investment'];
 
@@ -88,7 +89,7 @@ function page_header(string $title, bool $nav = true): void {
   <link rel="icon" href="assets/favicon.ico">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="manifest" href="assets/site.webmanifest">
-  <link rel="stylesheet" href="assets/style.css?v=8">
+  <link rel="stylesheet" href="assets/style.css?v=9">
 </head>
 <body>
 <?php if ($nav): ?>

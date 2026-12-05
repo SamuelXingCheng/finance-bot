@@ -15,6 +15,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ai') 
     redirect('index.php#ai');
 }
 
+// ---- AI 說明淨值為什麼變動（POST 後導回）----
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ai_change') {
+    check_csrf();
+    $why = in_array($_POST['why'] ?? '', ['1m', '6m', '1y'], true) ? $_POST['why'] : '6m';
+    $gemini = new GeminiService();
+    if (!$gemini->isConfigured()) {
+        $text = '尚未在 .env 設定 GEMINI_API_KEY。';
+    } else {
+        $b = $assetService->getChangeBreakdown($uid, $assetService->getAccounts($uid), $why);
+        $text = $b['ok'] ? $gemini->analyzeChange($b, CHANGE_LABELS[$why], ACCOUNT_TYPES) : $b['reason'];
+    }
+    $_SESSION['ai_change'][$why] = $text;
+    redirect('index.php?why=' . $why . '#why');
+}
+
 // ---- 讀資料 ----
 // 1 月／6 月／1 年、類型／幣別都一次算好，切換時只在瀏覽器裡換，不重新載入頁面。
 $t0 = microtime(true);
@@ -44,6 +59,15 @@ foreach ($accounts as $a) {
     if ($a['type'] === 'Liability') $liabilities += $a['twd_value']; else $assets += $a['twd_value'];
 }
 $net = $assets - $liabilities;
+
+// 淨值變動來源（三種期間都先算好，切換時只在瀏覽器裡換）
+$why = in_array($_GET['why'] ?? '', ['1m', '6m', '1y'], true) ? $_GET['why'] : '6m';
+$changes = [];
+foreach (['1m', '6m', '1y'] as $k) $changes[$k] = $assetService->getChangeBreakdown($uid, $accounts, $k);
+$aiChange = $_SESSION['ai_change'] ?? [];
+
+function signed_twd(float $x): string { return ($x >= 0 ? '+' : '−') . 'NT$ ' . number_format(abs(round($x))); }
+function signed_cls(float $x): string { return $x > 0 ? 'up' : ($x < 0 ? 'down' : 'muted'); }
 
 // 與約 30 天前比較（用每日資料，找 30 天前或之前最近的一天）
 $change = null;
@@ -134,6 +158,60 @@ if (!$accounts): ?>
       <?php else: ?>
       <p class="muted small">快照累積到兩筆以上才會畫出趨勢。</p>
       <?php endif; ?>
+    </section>
+
+    <section class="card" id="why">
+      <div class="card-head">
+        <h3>變動原因</h3>
+        <nav class="seg">
+          <?php foreach (CHANGE_LABELS as $k => $label): ?>
+          <a href="index.php?why=<?= $k ?>#why" data-why="<?= $k ?>" class="<?= $why === $k ? 'active' : '' ?>"><?= ['1m' => '1 月', '6m' => '6 月', '1y' => '1 年'][$k] ?></a>
+          <?php endforeach; ?>
+        </nav>
+      </div>
+      <?php foreach ($changes as $k => $b): ?>
+      <div class="why-set" data-why-set="<?= $k ?>"<?= $why === $k ? '' : ' hidden' ?>>
+        <?php if (!$b['ok']): ?>
+        <p class="muted small"><?= h($b['reason']) ?></p>
+        <?php else: ?>
+        <div class="why-total">
+          <span class="muted"><?= h($b['start_date']) ?> → 今天</span>
+          <strong class="<?= signed_cls($b['net_change']) ?>"><?= signed_twd($b['net_change']) ?></strong>
+        </div>
+        <?php if ($b['shortened']): ?>
+        <p class="muted small">歷史資料從 <?= h($b['first_date']) ?> 才開始，所以比較區間比「<?= h(CHANGE_LABELS[$k]) ?>」短。</p>
+        <?php endif; ?>
+        <ul class="why-list">
+          <?php foreach ($b['by_type'] as $t => $v): if (abs($v['delta']) < 1) continue; ?>
+          <li>
+            <span class="swatch s-<?= h($t) ?>"></span>
+            <span class="why-name"><?= h(ACCOUNT_TYPES[$t] ?? $t) ?></span>
+            <span class="muted small why-range"><?= twd($v['start']) ?> → <?= twd($v['end']) ?></span>
+            <strong class="<?= signed_cls($v['delta']) ?>"><?= signed_twd($v['delta']) ?></strong>
+          </li>
+          <?php endforeach; ?>
+        </ul>
+        <?php if ($b['movers']): ?>
+        <div class="why-sub">變動最大的帳戶</div>
+        <ul class="why-list">
+          <?php foreach ($b['movers'] as $m): ?>
+          <li>
+            <span class="why-name"><?= h($m['name']) ?><?= $m['is_new'] ? ' <span class="tag">新增</span>' : '' ?></span>
+            <strong class="<?= signed_cls($m['delta']) ?>"><?= signed_twd($m['delta']) ?></strong>
+          </li>
+          <?php endforeach; ?>
+        </ul>
+        <?php endif; ?>
+        <p class="muted small">負債減少會讓淨值上升。股票用市值計算，無法分辨是股價漲跌還是買賣股數；匯率本身的變動不計入。</p>
+        <?php if (!empty($aiChange[$k])): ?>
+        <p class="ai-text why-ai"><?= h($aiChange[$k]) ?></p>
+        <?php endif; ?>
+        <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="ai_change"><input type="hidden" name="why" value="<?= $k ?>">
+          <button class="btn btn-ghost btn-sm" onclick="this.textContent='分析中…'"><?= !empty($aiChange[$k]) ? '重新用 AI 說明' : '用 AI 說明原因' ?></button>
+        </form>
+        <?php endif; ?>
+      </div>
+      <?php endforeach; ?>
     </section>
 
     <section class="card">
@@ -232,6 +310,14 @@ if (!$accounts): ?>
         activate(a);
         document.querySelectorAll('[data-alloc-set]').forEach(function (s) { s.hidden = s.dataset.allocSet !== a.dataset.alloc; });
         setParam('alloc', a.dataset.alloc);
+      });
+    });
+    document.querySelectorAll('[data-why]').forEach(function (a) {
+      a.addEventListener('click', function (e) {
+        e.preventDefault();
+        activate(a);
+        document.querySelectorAll('[data-why-set]').forEach(function (s) { s.hidden = s.dataset.whySet !== a.dataset.why; });
+        setParam('why', a.dataset.why);
       });
     });
     document.querySelectorAll('[data-range]').forEach(function (a) {
