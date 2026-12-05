@@ -26,6 +26,8 @@ const CURRENCIES = [
     'BTC' => '比特幣 BTC', 'ETH' => '以太幣 ETH', 'USDT' => 'USDT', 'USDC' => 'USDC', 'SOL' => 'SOL', 'ADA' => 'ADA',
 ];
 const STALE_DAYS = 30;
+// 可以用「代號＋股數」記錄的類型
+const HOLDING_TYPES = ['Stock', 'Bond', 'Investment'];
 
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
 
@@ -86,7 +88,7 @@ function page_header(string $title, bool $nav = true): void {
   <link rel="icon" href="assets/favicon.ico">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="manifest" href="assets/site.webmanifest">
-  <link rel="stylesheet" href="assets/style.css?v=6">
+  <link rel="stylesheet" href="assets/style.css?v=7">
 </head>
 <body>
 <?php if ($nav): ?>

@@ -187,6 +187,7 @@ if (!$accounts): ?>
             <div class="acct-name"><?= h($a['name']) ?></div>
             <div class="acct-meta">
               <span class="tag"><?= h($a['currency_unit']) ?></span>
+              <?php if ($a['holding']): ?><span class="muted"><?= h($a['symbol']) ?> · <?= rtrim(rtrim(number_format($a['quantity'], 4), '0'), '.') ?> 股</span><?php endif; ?>
               <span class="<?= $stale ? 'stale' : 'muted' ?>"><?= $d === null ? '未更新' : ($d <= 0 ? '今天更新' : $d . ' 天前更新') ?></span>
             </div>
           </div>

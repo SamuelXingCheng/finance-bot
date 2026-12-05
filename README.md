@@ -19,6 +19,7 @@
 | `src/AssetService.php` | 帳戶、快照、淨值計算 |
 | `src/ExchangeRateService.php` | 匯率（法幣 open.er-api.com、加密貨幣 CoinGecko，含快取與備用匯率） |
 | `src/GeminiService.php` | AI 資產健檢（選用） |
+| `src/PriceService.php` | 股價（Yahoo Finance 公開報價，快取在 `stock_prices` 表，自動建立） |
 | `src/SpendingService.php` | 讀記帳表並快取在 `sheet_cache` 表（自動建立） |
 | `assets/` | 樣式（深色）、圖示、Chart.js |
 | `scripts/` | 命令列工具（產生密碼雜湊、搬移舊加密貨幣資料）、`sheets_export.gs`（貼到記帳表的 Apps Script） |
@@ -62,6 +63,10 @@ location ~ ^/(src|scripts|sql)/ { deny all; }
 ```
 
 設定好後，用瀏覽器打開 `https://你的網址/.env`，應該要看到 403 或 404。
+
+## 股票用股數記錄
+
+股票、債券、其他投資類型的帳戶可以勾「用股數計算」，填代號和股數（成本總額選填）。網站每 4 小時抓一次股價，自動算市值並記一筆當天的快照。台股填 `2330`、`0050`（幣別台幣），日股填 `7203`（日圓），美股填 `AAPL`（美元）。抓不到股價時沿用上次的市值。
 
 ## 主幣別
 

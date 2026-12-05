@@ -39,15 +39,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $currency = $account ? $account['currency_unit'] : strtoupper(trim((string)($_POST['currency'] ?? 'TWD')));
     $balance = $_POST['balance'] ?? '';
     $date = (string)($_POST['date'] ?? date('Y-m-d'));
+    $useShares = !empty($_POST['use_shares']) && in_array($type, HOLDING_TYPES, true);
+    $symbol = strtoupper(trim((string)($_POST['symbol'] ?? '')));
+    $qty = $_POST['quantity'] ?? '';
+    $cost = trim((string)($_POST['cost_basis'] ?? ''));
 
     if ($saveName === '') $error = '請填帳戶名稱';
-    elseif (!is_numeric($balance)) $error = '餘額要是數字';
     elseif (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) $error = '日期格式不對';
     elseif (!preg_match('/^[A-Z0-9]{2,10}$/', $currency)) $error = '幣別代碼不對';
-    elseif ($assetService->upsertAccountBalance($uid, $saveName, (float)$balance, $type, $currency, $date)) {
-        flash("已儲存「{$saveName}」");
-        redirect('index.php');
-    } else $error = '儲存失敗';
+    elseif ($useShares && !preg_match('/^[A-Z0-9.\-^=]{1,20}$/', $symbol)) $error = '請填股票代號，例如 2330、0050、AAPL';
+    elseif ($useShares && (!is_numeric($qty) || (float)$qty <= 0)) $error = '股數要是大於 0 的數字';
+    elseif ($useShares && $cost !== '' && !is_numeric($cost)) $error = '成本要是數字';
+
+    if (!$error && $useShares) {
+        // 用最新股價算市值；抓不到股價時才用手填的市值
+        $p = (new PriceService())->getPrice($symbol, $currency);
+        if ($p) {
+            $balance = (float)$qty * $assetService->convertPrice(new ExchangeRateService(), $p['price'], $p['currency'], $currency);
+        } elseif (!is_numeric($balance) || $balance === '') {
+            $error = "暫時抓不到 {$symbol} 的股價。請確認代號，或先在「市值」欄手動填一次。";
+        }
+    }
+    if (!$error && !$useShares && !is_numeric($balance)) $error = '餘額要是數字';
+
+    if (!$error) {
+        if ($assetService->upsertAccountBalance($uid, $saveName, (float)$balance, $type, $currency, $date)) {
+            $useShares
+                ? $assetService->setHolding($uid, $saveName, $currency, $symbol, (float)$qty, $cost === '' ? 0 : (float)$cost)
+                : $assetService->setHolding($uid, $saveName, $currency, '', 0, 0);
+            flash("已儲存「{$saveName}」");
+            redirect('index.php');
+        } else $error = '儲存失敗';
+    }
 }
 
 $isNew = !$account;
@@ -57,6 +80,10 @@ $form = [
     'currency' => $_POST['currency'] ?? ($account['currency_unit'] ?? 'TWD'),
     'balance' => $_POST['balance'] ?? ($account ? (float)$account['balance'] : ''),
     'date' => $_POST['date'] ?? date('Y-m-d'),
+    'use_shares' => $_SERVER['REQUEST_METHOD'] === 'POST' ? !empty($_POST['use_shares']) : ($account ? $account['holding'] : true),
+    'symbol' => $_POST['symbol'] ?? ($account['symbol'] ?? ''),
+    'quantity' => $_POST['quantity'] ?? (($account['quantity'] ?? 0) > 0 ? (float)$account['quantity'] : ''),
+    'cost_basis' => $_POST['cost_basis'] ?? (($account['cost_basis'] ?? 0) > 0 ? (float)$account['cost_basis'] : ''),
 ];
 $snapshots = $account ? $assetService->getAccountSnapshots($uid, $account['name'], $account['currency_unit']) : [];
 $currencies = CURRENCIES;
@@ -87,8 +114,31 @@ page_header(($isNew ? '新增帳戶' : $account['name']) . '｜資產管理'); ?
           </select>
         </label>
       </div>
+      <div id="shares-box" class="shares-box">
+        <label class="check"><input type="checkbox" name="use_shares" value="1" id="use-shares" <?= $form['use_shares'] ? 'checked' : '' ?>> 用股數計算（自動抓股價）</label>
+        <div class="row shares-only">
+          <label>代號<input class="input" name="symbol" id="symbol" value="<?= h($form['symbol']) ?>" placeholder="2330、0050、AAPL" autocapitalize="characters" autocomplete="off"></label>
+          <label>股數<input class="input" name="quantity" type="number" step="any" min="0" inputmode="decimal" value="<?= h($form['quantity']) ?>"></label>
+        </div>
+        <label class="shares-only">成本總額（選填，用來算損益）<input class="input" name="cost_basis" type="number" step="any" min="0" inputmode="decimal" value="<?= h($form['cost_basis']) ?>"></label>
+        <p class="muted small shares-only">台股填數字代號、幣別選台幣；日股填 7203 並選日圓；美股填 AAPL 並選美元。</p>
+        <?php if ($account && $account['holding']): ?>
+        <div class="holding-now shares-only">
+          <?php if ($account['price'] !== null):
+            $mv = (float)$account['balance']; $pl = $account['cost_basis'] > 0 ? $mv - $account['cost_basis'] : null; ?>
+          <div><span class="muted">目前股價</span><strong><?= number_format($account['price'], 2) ?> <?= h($account['currency_unit']) ?></strong></div>
+          <div><span class="muted">市值</span><strong><?= amount($mv, $account['currency_unit']) ?></strong></div>
+          <?php if ($pl !== null): ?>
+          <div><span class="muted">未實現損益</span><strong class="<?= $pl >= 0 ? 'pos' : 'neg' ?>"><?= $pl >= 0 ? '+' : '−' ?><?= amount(abs($pl), $account['currency_unit']) ?>（<?= number_format($pl / $account['cost_basis'] * 100, 1) ?>%）</strong></div>
+          <?php endif; ?>
+          <?php else: ?>
+          <p class="muted small">暫時抓不到股價，先沿用上次的市值。</p>
+          <?php endif; ?>
+        </div>
+        <?php endif; ?>
+      </div>
       <div class="row">
-        <label>餘額<input class="input" name="balance" type="number" step="any" inputmode="decimal" value="<?= h($form['balance']) ?>" required <?= $isNew ? '' : 'autofocus' ?>></label>
+        <label><span id="balance-label">餘額</span><input class="input" name="balance" id="balance" type="number" step="any" inputmode="decimal" value="<?= h($form['balance']) ?>" <?= $isNew ? '' : 'autofocus' ?>></label>
         <label>日期<input class="input" name="date" type="date" value="<?= h($form['date']) ?>" required></label>
       </div>
       <p class="muted small">負債請填正數，系統會自動扣除。同一天重複儲存會覆蓋當天的快照。</p>
@@ -124,13 +174,26 @@ page_header(($isNew ? '新增帳戶' : $account['name']) . '｜資產管理'); ?
     </form>
 <?php endif; ?>
 
-<?php if ($isNew): ?>
   <script>
-  // 新增帳戶時，選了加密貨幣就自動把類型改成「加密貨幣」
-  document.getElementById('currency').addEventListener('change', function () {
-    var fiat = <?= json_encode(ExchangeRateService::FIAT_CURRENCIES) ?>;
-    if (fiat.indexOf(this.value) === -1) document.getElementById('type').value = 'Crypto';
-  });
+  (function () {
+    var HOLD = <?= json_encode(HOLDING_TYPES) ?>;
+    var type = document.getElementById('type'), box = document.getElementById('shares-box'),
+        use = document.getElementById('use-shares'), bal = document.getElementById('balance'), lbl = document.getElementById('balance-label');
+    function sync() {
+      var canShares = HOLD.indexOf(type.value) !== -1, on = canShares && use.checked;
+      box.hidden = !canShares;
+      box.querySelectorAll('.shares-only').forEach(function (e) { e.hidden = !on; });
+      lbl.textContent = on ? '市值（抓不到股價時才需要填）' : '餘額';
+      bal.required = !on;
+    }
+    type.addEventListener('change', sync); use.addEventListener('change', sync); sync();
+<?php if ($isNew): ?>
+    // 新增帳戶時，選了加密貨幣就自動把類型改成「加密貨幣」
+    document.getElementById('currency').addEventListener('change', function () {
+      var fiat = <?= json_encode(ExchangeRateService::FIAT_CURRENCIES) ?>;
+      if (fiat.indexOf(this.value) === -1) { type.value = 'Crypto'; sync(); }
+    });
+<?php endif; ?>
+  })();
   </script>
-<?php endif;
-page_footer();
+<?php page_footer();
