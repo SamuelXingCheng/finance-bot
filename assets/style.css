@@ -232,3 +232,20 @@ a { color: var(--accent); }
 .why-sub { margin: 12px 0 6px; font-size: 0.8rem; color: var(--text-secondary); }
 .why-ai { margin: 12px 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
 @media (min-width: 520px) { .why-range { display: inline; } }
+
+/* 變動原因：以 0 為中線的長條圖（右邊增加、左邊減少） */
+.dv { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 12px; }
+.dv-row { display: grid; grid-template-columns: minmax(84px, 30%) 1fr auto; align-items: center; gap: 10px; border-radius: 8px; }
+.dv-row:hover, .dv-row:focus-visible { background: var(--surface-2); outline: none; }
+.dv-name { font-size: 0.88rem; min-width: 0; }
+.dv-name .swatch { margin-right: 6px; }
+.dv-range { margin: 1px 0 0 16px; font-size: 0.7rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dv-track { position: relative; height: 14px; }
+.dv-track::before { content: ''; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1px; background: var(--border); }
+.dv-bar { position: absolute; top: 0; height: 100%; min-width: 3px; }
+.dv-bar.pos { left: 50%; background: var(--up); border-radius: 0 4px 4px 0; }
+.dv-bar.neg { right: 50%; background: var(--down); border-radius: 4px 0 0 4px; }
+.dv-val { font-size: 0.85rem; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 6.2em; text-align: right; }
+.dv-val.up { color: var(--up); }
+.dv-val.down { color: var(--down); }
+@media (max-width: 519px) { .dv-range { display: none; } .dv-row { grid-template-columns: minmax(76px, 28%) 1fr auto; } }
