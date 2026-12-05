@@ -17,7 +17,7 @@ $t0 = microtime(true);
 $data = $svc->isConfigured() ? $svc->get() : ['rows' => [], 'items' => [], 'fetched_at' => null, 'age' => null, 'error' => null];
 $rows = $data['rows'];
 $itemsByTx = [];
-foreach ($data['items'] as $it) $itemsByTx[$it[0]][] = [$it[1], $it[2], $it[3], $it[4], $it[5] ?? 0, $it[6] ?? 0];
+foreach ($data['items'] as $it) $itemsByTx[$it[0]][] = [$it[1], $it[2], $it[3], $it[4], $it[5] ?? 0, $it[6] ?? 0, $it[7] ?? ''];
 $rate = new ExchangeRateService();
 $jpyToTwd = $rate->getRateToUSD('JPY') * $rate->getUsdTwdRate();
 
@@ -170,7 +170,7 @@ if (!$rows): ?>
       var t = txById[id]; if (!t) return;
       itemTx[id] = 1;
       items[id].forEach(function (i) {
-        flat.push({ name: String(i[0]).trim(), paid: i[2], disc: i[3], list: i[4] || 0, tax: i[5] || 0, m: t[1].slice(0, 7), store: t[2], date: t[1] });
+        flat.push({ name: String(i[0]).trim(), paid: i[2], disc: i[3], list: i[4] || 0, tax: i[5] || 0, jp: String(i[6] || ''), m: t[1].slice(0, 7), store: t[2], date: t[1] });
       });
     });
     var signed = function (d) { return (d > 0 ? '+' : d < 0 ? '−' : '') + yen(Math.abs(d)); };
@@ -290,7 +290,7 @@ if (!$rows): ?>
           detail = '<button type="button" class="tx-toggle" data-tx="' + esc(r[0]) + '" aria-expanded="' + isOpen + '">' + (isOpen ? '▾ 收起品項' : '▸ ' + its.length + ' 個品項') + '</button>';
           if (isOpen) detail += '<ul class="tx-items">' + its.map(function (i) {
             return '<li><span class="ti-name">' + esc(i[0]) + (i[3] ? ' <span class="tag">' + esc(i[3]) + '</span>' : '') +
-              (i[1] ? '<span class="muted small ti-sub">' + esc(i[1]) + '</span>' : '') + '</span><span class="ti-amt">' + yen(i[2]) + '</span></li>';
+              (i[1] ? '<span class="muted small ti-sub">' + esc(i[1]) + '</span>' : '') + (i[6] ? '<span class="muted small ti-jp">' + esc(i[6]) + '</span>' : '') + '</span><span class="ti-amt">' + yen(i[2]) + '</span></li>';
           }).join('') + '</ul>';
         }
         return '<li><span class="tx-date">' + esc(r[1].slice(5).replace('-', '/')) + '</span>' +
@@ -347,7 +347,7 @@ if (!$rows): ?>
       var cover = Object.keys(itemTx).length;
       $('item-note').textContent = flat.length ? flat.length + ' 個品項（' + cover + ' 筆交易有品項）' : '';
       if (!flat.length) { $('item-sum').textContent = ''; $('item-rank').innerHTML = '<li class="muted small">記帳表還沒有「品項明細」資料。</li>'; return; }
-      var match = function (i) { return !q || i.name.toLowerCase().indexOf(q) >= 0; };
+      var match = function (i) { return !q || i.name.toLowerCase().indexOf(q) >= 0 || i.jp.toLowerCase().indexOf(q) >= 0; };
       var src = flat.filter(function (i) { return match(i) && (scope === 'all' || i.m === state.month); });
       var g = {};
       src.forEach(function (i) { var o = g[i.name] = g[i.name] || { n: 0, v: 0 }; o.n++; o.v += i.paid; });

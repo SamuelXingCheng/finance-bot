@@ -95,7 +95,7 @@ class SpendingService {
         $items = [];
         foreach ((array)($data['items'] ?? []) as $it) {
             if (!is_array($it) || count($it) < 4 || (string)$it[0] === '' || (string)$it[1] === '') continue;
-            $items[] = [(string)$it[0], (string)$it[1], (string)$it[2], (int)$it[3], (string)($it[4] ?? ''), (int)($it[5] ?? 0), (int)($it[6] ?? 0)];
+            $items[] = [(string)$it[0], (string)$it[1], (string)$it[2], (int)$it[3], (string)($it[4] ?? ''), (int)($it[5] ?? 0), (int)($it[6] ?? 0), (string)($it[7] ?? '')];
         }
         $pdo->prepare("UPDATE sheet_cache SET body = ?, fetched_at = NOW() WHERE name = ?")
             ->execute([json_encode(['rows' => $rows, 'items' => $items], JSON_UNESCAPED_UNICODE), self::KEY]);
