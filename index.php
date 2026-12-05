@@ -11,7 +11,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ai') 
     $gemini = new GeminiService();
     $_SESSION['ai_text'] = $gemini->isConfigured()
         ? $gemini->analyzePortfolio($assetService->getNetWorthSummary($uid))
-        : '尚未在 .env 設定 GEMINI_API_KEY。';
+        : $gemini->configProblem();
     redirect('index.php#ai');
 }
 
@@ -21,7 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ai_ch
     $why = in_array($_POST['why'] ?? '', ['1m', '6m', '1y'], true) ? $_POST['why'] : '6m';
     $gemini = new GeminiService();
     if (!$gemini->isConfigured()) {
-        $text = '尚未在 .env 設定 GEMINI_API_KEY。';
+        $text = $gemini->configProblem();
     } else {
         $b = $assetService->getChangeBreakdown($uid, $assetService->getAccounts($uid), $why);
         $text = $b['ok'] ? $gemini->analyzeChange($b, CHANGE_LABELS[$why], ACCOUNT_TYPES) : $b['reason'];
