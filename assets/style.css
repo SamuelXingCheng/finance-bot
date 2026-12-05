@@ -257,3 +257,19 @@ a { color: var(--accent); }
 .ti-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ti-sub { margin-left: 6px; }
 .ti-amt { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-secondary); }
+
+/* 消費分析 */
+.rank-row .swatch { margin-right: 0; flex: none; align-self: center; }
+.mom .rank-row { flex-wrap: wrap; }
+.delta { font-variant-numeric: tabular-nums; }
+.delta.more { color: var(--down); }
+.delta.less { color: var(--up); }
+.fv-detail { padding-left: 22px; display: block !important; }
+.item-tools { display: flex; gap: 8px; margin-bottom: 10px; }
+.item-tools .input { margin-top: 0; }
+.item-tools input.input { flex: 1; min-width: 0; }
+.item-sum { font-size: 0.9rem; margin-bottom: 10px; line-height: 1.6; }
+.rank-click li[data-name] { cursor: pointer; border-radius: 6px; padding: 2px 4px; margin: 0 -4px; }
+.rank-click li[data-name]:hover { background: var(--surface-2); }
+.disc-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.disc-list li { display: flex; gap: 10px; font-size: 0.85rem; }
