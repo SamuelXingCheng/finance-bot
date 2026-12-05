@@ -26,6 +26,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect('index.php');
     }
 
+    if ($action === 'delete_snapshots' && $account) {
+        $n = $assetService->deleteSnapshots($uid, $account['name'], $account['currency_unit'], (array)($_POST['dates'] ?? []));
+        flash($n ? "已刪除 {$n} 筆快照" : '沒有選取任何快照', $n ? 'ok' : 'error');
+        redirect('account.php?' . http_build_query(['name' => $account['name'], 'cur' => $account['currency_unit']]));
+    }
+
     if ($action === 'delete_snapshot' && $account) {
         $assetService->deleteSnapshot($uid, $account['name'], $account['currency_unit'], (string)($_POST['snapshot_date'] ?? ''));
         flash('已刪除該日快照');
@@ -152,19 +158,46 @@ page_header(($isNew ? '新增帳戶' : $account['name']) . '｜資產管理'); ?
       <?php if (!$snapshots): ?>
       <p class="muted small">沒有歷史快照。</p>
       <?php else: ?>
-      <ul class="hist-list">
-        <?php foreach ($snapshots as $s): ?>
-        <li>
-          <span><?= h($s['snapshot_date']) ?></span>
-          <strong><?= amount($s['balance'], $s['currency_unit']) ?> <?= h($s['currency_unit']) ?></strong>
-          <form method="post" onsubmit="return confirm('刪除 <?= h($s['snapshot_date']) ?> 的快照？')">
-            <?= csrf_field() ?><input type="hidden" name="action" value="delete_snapshot">
-            <input type="hidden" name="snapshot_date" value="<?= h($s['snapshot_date']) ?>">
-            <button class="btn-link danger">刪除</button>
-          </form>
-        </li>
-        <?php endforeach; ?>
-      </ul>
+      <form method="post" id="snap-form" onsubmit="return confirm('刪除選取的 ' + document.querySelectorAll('.snap-cb:checked').length + ' 筆快照？')">
+        <?= csrf_field() ?><input type="hidden" name="action" value="delete_snapshots">
+        <div class="snap-tools">
+          <label class="check"><input type="checkbox" id="snap-all"> 全選</label>
+          <span class="muted small">按住 Shift 可一次勾一段</span>
+          <button class="btn btn-danger-ghost btn-sm" id="snap-del" disabled>刪除選取</button>
+        </div>
+        <ul class="hist-list">
+          <?php foreach ($snapshots as $s): ?>
+          <li>
+            <label class="snap-row">
+              <input type="checkbox" class="snap-cb" name="dates[]" value="<?= h($s['snapshot_date']) ?>">
+              <span><?= h($s['snapshot_date']) ?></span>
+            </label>
+            <strong><?= amount($s['balance'], $s['currency_unit']) ?> <?= h($s['currency_unit']) ?></strong>
+          </li>
+          <?php endforeach; ?>
+        </ul>
+      </form>
+      <script>
+      (function () {
+        var cbs = Array.prototype.slice.call(document.querySelectorAll('.snap-cb')), all = document.getElementById('snap-all'),
+            btn = document.getElementById('snap-del'), last = null;
+        function sync() {
+          var n = cbs.filter(function (c) { return c.checked; }).length;
+          btn.disabled = !n; btn.textContent = n ? '刪除選取（' + n + '）' : '刪除選取';
+          all.checked = n === cbs.length; all.indeterminate = n > 0 && n < cbs.length;
+        }
+        cbs.forEach(function (c, i) {
+          c.addEventListener('click', function (e) {
+            if (e.shiftKey && last !== null) {
+              var a = Math.min(last, i), b = Math.max(last, i);
+              for (var k = a; k <= b; k++) cbs[k].checked = c.checked;
+            }
+            last = i; sync();
+          });
+        });
+        all.addEventListener('change', function () { cbs.forEach(function (c) { c.checked = all.checked; }); sync(); });
+      })();
+      </script>
       <?php endif; ?>
     </section>
 
