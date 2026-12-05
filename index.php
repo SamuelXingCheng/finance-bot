@@ -1,0 +1,225 @@
+<?php
+require_once __DIR__ . '/src/bootstrap.php';
+require_once __DIR__ . '/src/GeminiService.php';
+
+$uid = require_login();
+$assetService = new AssetService();
+
+// ---- AI 整理（POST 後導回）----
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ai') {
+    check_csrf();
+    $gemini = new GeminiService();
+    $_SESSION['ai_text'] = $gemini->isConfigured()
+        ? $gemini->analyzePortfolio($assetService->getNetWorthSummary($uid))
+        : '尚未在 .env 設定 GEMINI_API_KEY。';
+    redirect('index.php#ai');
+}
+
+// ---- 讀資料 ----
+$range = in_array($_GET['range'] ?? '', ['1m', '6m', '1y'], true) ? $_GET['range'] : '1y';
+$alloc = ($_GET['alloc'] ?? '') === 'currency' ? 'currency' : 'type';
+$accounts = $assetService->getAccounts($uid);
+$history = $accounts ? $assetService->getAssetHistory($uid, $range) : ['labels' => [], 'data' => []];
+
+// ---- 計算 ----
+$assets = 0.0; $liabilities = 0.0;
+foreach ($accounts as $a) {
+    if ($a['type'] === 'Liability') $liabilities += $a['twd_value']; else $assets += $a['twd_value'];
+}
+$net = $assets - $liabilities;
+
+// 與約 30 天前比較
+$change = null;
+$n = count($history['labels']);
+if ($n >= 2) {
+    $target = date('Y-m-d', strtotime('-30 days'));
+    $idx = 0;
+    for ($i = 0; $i < $n - 1; $i++) if ($history['labels'][$i] <= $target) $idx = $i;
+    $change = ['date' => $history['labels'][$idx], 'diff' => $net - $history['data'][$idx]];
+}
+
+// 配置
+$assetRows = array_filter($accounts, fn($a) => $a['type'] !== 'Liability');
+$allocItems = [];
+if ($alloc === 'type') {
+    foreach (ACCOUNT_TYPES as $key => $name) {
+        if ($key === 'Liability') continue;
+        $v = array_sum(array_map(fn($a) => $a['twd_value'], array_filter($assetRows, fn($a) => (isset(ACCOUNT_TYPES[$a['type']]) ? $a['type'] : 'Investment') === $key)));
+        $allocItems[] = ['name' => $name, 'cls' => 's-' . $key, 'value' => $v];
+    }
+} else {
+    $by = [];
+    foreach ($assetRows as $a) $by[$a['currency_unit']] = ($by[$a['currency_unit']] ?? 0) + $a['twd_value'];
+    arsort($by);
+    $i = 0; $other = 0;
+    foreach ($by as $cur => $v) {
+        if (++$i <= 4) $allocItems[] = ['name' => $cur, 'cls' => 's-c' . $i, 'value' => $v];
+        else $other += $v;
+    }
+    if ($other > 0) $allocItems[] = ['name' => '其他', 'cls' => 's-c5', 'value' => $other];
+}
+$allocItems = array_values(array_filter($allocItems, fn($x) => $x['value'] > 0));
+$allocTotal = array_sum(array_column($allocItems, 'value')) ?: 1;
+
+// 分組
+$groups = [];
+foreach (ACCOUNT_TYPES as $key => $name) {
+    $items = array_values(array_filter($accounts, fn($a) => (isset(ACCOUNT_TYPES[$a['type']]) ? $a['type'] : 'Investment') === $key));
+    if (!$items) continue;
+    usort($items, fn($x, $y) => $y['twd_value'] <=> $x['twd_value']);
+    $groups[] = ['key' => $key, 'name' => $name, 'items' => $items, 'total' => array_sum(array_column($items, 'twd_value'))];
+}
+$staleCount = count(array_filter($accounts, fn($a) => (days_since($a['last_updated_at']) ?? 999) > STALE_DAYS));
+$aiText = $_SESSION['ai_text'] ?? '';
+
+function qs(array $over): string {
+    return 'index.php?' . http_build_query(array_merge(['range' => $_GET['range'] ?? '1y', 'alloc' => $_GET['alloc'] ?? 'type'], $over));
+}
+
+page_header('資產管理');
+
+if (!$accounts): ?>
+    <section class="card empty">
+      <h2>還沒有帳戶</h2>
+      <p class="muted">新增第一個帳戶後，就會看到淨值和資產配置。</p>
+      <a class="btn btn-primary" href="account.php">＋ 新增帳戶</a>
+    </section>
+<?php page_footer(); exit; endif; ?>
+
+    <section class="card hero">
+      <div class="hero-label">淨值</div>
+      <div class="hero-value"><?= twd($net) ?></div>
+      <?php if ($change): ?>
+      <div class="hero-change <?= $change['diff'] >= 0 ? 'up' : 'down' ?>">
+        <?= $change['diff'] >= 0 ? '▲' : '▼' ?> <?= twd(abs($change['diff'])) ?>
+        <span class="muted">與 <?= h($change['date']) ?> 相比</span>
+      </div>
+      <?php endif; ?>
+      <div class="hero-sub">
+        <div><span class="muted">總資產</span><strong><?= twd($assets) ?></strong></div>
+        <div><span class="muted">總負債</span><strong><?= twd($liabilities) ?></strong></div>
+      </div>
+      <?php if ($staleCount): ?>
+      <p class="stale-note">有 <?= $staleCount ?> 個帳戶超過 <?= STALE_DAYS ?> 天沒更新，淨值可能不準。<br><a href="update.php">一次更新 ›</a></p>
+      <?php endif; ?>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h3>淨值趨勢</h3>
+        <nav class="seg">
+          <?php foreach (['1m' => '1 月', '6m' => '6 月', '1y' => '1 年'] as $k => $label): ?>
+          <a href="<?= h(qs(['range' => $k])) ?>" class="<?= $range === $k ? 'active' : '' ?>"><?= $label ?></a>
+          <?php endforeach; ?>
+        </nav>
+      </div>
+      <?php if ($n >= 2): ?>
+      <div class="chart-box"><canvas id="trend" role="img" aria-label="淨值趨勢折線圖"></canvas></div>
+      <?php else: ?>
+      <p class="muted small">快照累積到兩筆以上才會畫出趨勢。</p>
+      <?php endif; ?>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h3>資產配置</h3>
+        <nav class="seg">
+          <a href="<?= h(qs(['alloc' => 'type'])) ?>" class="<?= $alloc === 'type' ? 'active' : '' ?>">類型</a>
+          <a href="<?= h(qs(['alloc' => 'currency'])) ?>" class="<?= $alloc === 'currency' ? 'active' : '' ?>">幣別</a>
+        </nav>
+      </div>
+      <div class="stack">
+        <?php foreach ($allocItems as $it): ?>
+        <div class="stack-seg <?= h($it['cls']) ?>" style="flex-grow: <?= round($it['value']) ?>" title="<?= h($it['name'] . '：' . twd($it['value'])) ?>"></div>
+        <?php endforeach; ?>
+      </div>
+      <ul class="legend">
+        <?php foreach ($allocItems as $it): ?>
+        <li>
+          <span class="swatch <?= h($it['cls']) ?>"></span>
+          <span><?= h($it['name']) ?></span>
+          <span class="legend-pct"><?= number_format($it['value'] / $allocTotal * 100, 1) ?>%</span>
+          <span class="legend-val"><?= twd($it['value']) ?></span>
+        </li>
+        <?php endforeach; ?>
+      </ul>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h3>帳戶</h3>
+        <div class="btn-row">
+          <a class="btn btn-ghost btn-sm" href="update.php">一次更新</a>
+          <a class="btn btn-primary btn-sm" href="account.php">＋ 新增</a>
+        </div>
+      </div>
+      <?php foreach ($groups as $g): ?>
+      <div class="group">
+        <div class="group-head">
+          <span><span class="swatch s-<?= h($g['key']) ?>"></span><?= h($g['name']) ?></span>
+          <span class="muted"><?= twd($g['total']) ?></span>
+        </div>
+        <?php foreach ($g['items'] as $a):
+          $d = days_since($a['last_updated_at']);
+          $stale = ($d ?? 999) > STALE_DAYS; ?>
+        <a class="acct" href="account.php?name=<?= urlencode($a['name']) ?>">
+          <div class="acct-main">
+            <div class="acct-name"><?= h($a['name']) ?></div>
+            <div class="acct-meta">
+              <span class="tag"><?= h($a['currency_unit']) ?></span>
+              <span class="<?= $stale ? 'stale' : 'muted' ?>"><?= $d === null ? '未更新' : ($d <= 0 ? '今天更新' : $d . ' 天前更新') ?></span>
+            </div>
+          </div>
+          <div class="acct-amt">
+            <div class="acct-orig <?= $a['type'] === 'Liability' ? 'neg' : '' ?>"><?= $a['type'] === 'Liability' ? '−' : '' ?><?= amount($a['balance'], $a['currency_unit']) ?></div>
+            <?php if ($a['currency_unit'] !== 'TWD'): ?><div class="muted small">≈ <?= twd($a['twd_value']) ?></div><?php endif; ?>
+          </div>
+          <span class="chev" aria-hidden="true">›</span>
+        </a>
+        <?php endforeach; ?>
+      </div>
+      <?php endforeach; ?>
+    </section>
+
+    <section class="card" id="ai">
+      <div class="card-head">
+        <h3>AI 資產整理</h3>
+        <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="ai">
+          <button class="btn btn-ghost btn-sm" onclick="this.textContent='分析中…'"><?= $aiText ? '重新產生' : '產生' ?></button>
+        </form>
+      </div>
+      <?php if ($aiText): ?>
+      <p class="ai-text"><?= h($aiText) ?></p>
+      <?php else: ?>
+      <p class="muted small">根據目前的資產負債產生一段整理，需要在 .env 設定 GEMINI_API_KEY。</p>
+      <?php endif; ?>
+    </section>
+
+<?php if ($n >= 2): ?>
+  <script src="assets/vendor/chart.umd.min.js"></script>
+  <script>
+  (function () {
+    var labels = <?= json_encode($history['labels']) ?>;
+    var data = <?= json_encode($history['data']) ?>;
+    var css = getComputedStyle(document.documentElement);
+    var v = function (n) { return css.getPropertyValue(n).trim(); };
+    var fmt = function (x) { return 'NT$ ' + Math.round(x).toLocaleString('zh-TW'); };
+    new Chart(document.getElementById('trend'), {
+      type: 'line',
+      data: { labels: labels, datasets: [{ data: data, borderColor: v('--series-Cash'), borderWidth: 2, pointRadius: 0, pointHoverRadius: 5,
+        pointHoverBackgroundColor: v('--series-Cash'), pointHoverBorderColor: v('--surface'), pointHoverBorderWidth: 2, tension: 0.25 }] },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { display: false }, tooltip: { displayColors: false, callbacks: { label: function (c) { return fmt(c.raw); } } } },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: v('--text-secondary'), maxTicksLimit: 5, maxRotation: 0 } },
+          y: { grid: { color: v('--grid') }, border: { display: false },
+               ticks: { color: v('--text-secondary'), maxTicksLimit: 5, callback: function (x) { return x >= 10000 ? Math.round(x / 10000).toLocaleString('zh-TW') + ' 萬' : x; } } }
+        }
+      }
+    });
+  })();
+  </script>
+<?php endif;
+page_footer();
