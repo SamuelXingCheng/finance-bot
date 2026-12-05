@@ -170,3 +170,4 @@ a { color: var(--accent); }
 .s-RealEstate { background: var(--series-RealEstate); }
 .s-Property { background: var(--series-Property); }
 .s-Insurance { background: var(--series-Insurance); }
+.gen-time { text-align: center; margin: 4px 0 0; }
