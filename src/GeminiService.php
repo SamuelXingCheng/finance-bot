@@ -16,6 +16,14 @@ class GeminiService {
         return $this->apiKey !== '';
     }
 
+    /** 沒設定好時回傳原因（給畫面顯示），設定好了回傳 null */
+    public function configProblem(): ?string {
+        if ($this->apiKey !== '') return null;
+        return defined('GEMINI_API_KEY')
+            ? '.env 裡有 GEMINI_API_KEY 這一行，但等號後面是空的，請把金鑰貼在等號後面。'
+            : '.env 裡找不到 GEMINI_API_KEY 這一行，請新增 GEMINI_API_KEY=你的金鑰。';
+    }
+
     /**
      * 依「程式算好的」變動明細，用白話說明淨值為什麼上升或下降。
      * $typeNames: 類型代碼 => 中文名稱；$label: 例如「近 6 個月」
@@ -85,18 +93,42 @@ EOD;
             'contents' => [['role' => 'user', 'parts' => [['text' => $prompt]]]]
         ];
 
-        $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent");
+        $ch = curl_init((getenv('GEMINI_API_BASE') ?: 'https://generativelanguage.googleapis.com') . "/v1beta/models/{$this->model}:generateContent");
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => json_encode($payload),
             CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_TIMEOUT => 30,
             CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'x-goog-api-key: ' . $this->apiKey],
         ]);
         $response = curl_exec($ch);
+        $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
         curl_close($ch);
 
+        // 把真正的失敗原因顯示出來（不含金鑰），才知道要改哪裡
+        if ($response === false) {
+            error_log("GeminiService: cannot reach Google: {$curlError}");
+            return "AI 呼叫失敗：主機連不到 Google（{$curlError}）。可能是主機擋了對外連線，請問主機商。";
+        }
         $result = json_decode((string)$response, true);
-        return $result['candidates'][0]['content']['parts'][0]['text'] ?? 'AI 目前無法進行分析，請稍後再試。';
+        if ($status !== 200 || !is_array($result)) {
+            $msg = is_array($result) ? (string)($result['error']['message'] ?? '') : '';
+            error_log("GeminiService: HTTP {$status} model={$this->model}: {$msg}");
+            $hint = '';
+            if ($status === 400 && stripos($msg, 'API key') !== false) $hint = ' → 金鑰不正確或已被撤銷，請到 Google AI Studio 重新建立一把。';
+            elseif ($status === 403) $hint = ' → 金鑰沒有權限，或這把金鑰有限制使用的網站／IP。';
+            elseif ($status === 404) $hint = ' → 模型「' . $this->model . '」不存在或已停用，可在 .env 加 GEMINI_MODEL=新的模型名稱。';
+            elseif ($status === 429) $hint = ' → 用量超過額度，稍後再試。';
+            return "AI 呼叫失敗（HTTP {$status}）：" . ($msg !== '' ? mb_substr($msg, 0, 200) : '沒有說明') . $hint;
+        }
+        $text = $result['candidates'][0]['content']['parts'][0]['text'] ?? null;
+        if ($text === null) {
+            $reason = (string)($result['candidates'][0]['finishReason'] ?? $result['promptFeedback']['blockReason'] ?? '未知');
+            error_log("GeminiService: empty response, reason {$reason}");
+            return "AI 沒有回傳內容（原因：{$reason}），請再按一次。";
+        }
+        return $text;
     }
 }
