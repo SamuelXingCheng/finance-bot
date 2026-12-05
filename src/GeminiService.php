@@ -88,10 +88,25 @@ EOD;
         return $this->generate($prompt);
     }
 
+    /**
+     * 多輪問答。$system 是背景資料與規則；$turns 是 [['role' => 'user'|'model', 'text' => '...'], ...]，最後一筆是使用者的新問題。
+     */
+    public function chat(string $system, array $turns): string {
+        $contents = [];
+        foreach ($turns as $t) {
+            $contents[] = ['role' => $t['role'] === 'model' ? 'model' : 'user', 'parts' => [['text' => (string)$t['text']]]];
+        }
+        return $this->request([
+            'systemInstruction' => ['parts' => [['text' => $system]]],
+            'contents' => $contents,
+        ]);
+    }
+
     protected function generate(string $prompt): string {
-        $payload = [
-            'contents' => [['role' => 'user', 'parts' => [['text' => $prompt]]]]
-        ];
+        return $this->request(['contents' => [['role' => 'user', 'parts' => [['text' => $prompt]]]]]);
+    }
+
+    protected function request(array $payload): string {
 
         $ch = curl_init((getenv('GEMINI_API_BASE') ?: 'https://generativelanguage.googleapis.com') . "/v1beta/models/{$this->model}:generateContent");
         curl_setopt_array($ch, [

@@ -320,3 +320,56 @@ a { color: var(--accent); }
 .trip:last-of-type { border-bottom: none; }
 .trip-stack { height: 10px; }
 .trip-loose { margin-top: 10px; line-height: 1.6; }
+
+/* 消費：總覽／每月分頁 */
+.subtabs { display: flex; gap: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 4px; }
+.subtabs a { flex: 1; text-align: center; padding: 7px 0; border-radius: 9px; text-decoration: none; color: var(--text-secondary); font-weight: 600; font-size: 0.92rem; }
+.subtabs a.active { background: var(--surface-2); color: var(--text); }
+
+/* 分類逐月表 */
+.ov-scroll { overflow-x: auto; margin: 0 -16px; padding: 0 16px; }
+.ov-table { border-collapse: collapse; width: 100%; font-size: 0.84rem; white-space: nowrap; }
+.ov-table th, .ov-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+.ov-table th { color: var(--text-secondary); font-weight: 600; font-size: 0.76rem; }
+.ov-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.ov-table .strong { font-weight: 700; }
+.ov-table .sticky { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.ov-table .sub-row td { font-size: 0.8rem; color: var(--text-secondary); }
+.ov-table .sub-name { padding-left: 22px; display: inline-block; }
+.ov-table .total-row td { font-weight: 700; border-bottom: none; border-top: 2px solid var(--border); }
+.cat-btn { background: none; border: none; padding: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.cat-btn .swatch { margin: 0; }
+.cell-hi { color: var(--down); }
+.cell-lo { color: var(--up); }
+.cell-part { opacity: 0.55; }
+.trend { display: flex; align-items: center; gap: 6px; }
+.spark { color: var(--text-secondary); flex: none; }
+.ov-foot { margin: 10px 0 0; line-height: 1.6; }
+.ov-foot p { margin: 0 0 6px; }
+.ov-foot a { color: var(--accent); }
+
+/* 和日本家庭比較 */
+.cmp-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.cmp-bars { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.cmp-bars span { display: block; height: 6px; border-radius: 3px; min-width: 2px; }
+.cmp-me { background: var(--accent); }
+.cmp-jp { background: #8f8a82; }
+.cmp-legend { margin-top: 12px; }
+
+/* AI 問答 */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.chip { border: 1px solid var(--border); background: var(--surface-2); border-radius: 999px; padding: 5px 11px; font-size: 0.82rem; cursor: pointer; }
+.chip:hover { border-color: var(--accent); }
+.chat { display: flex; flex-direction: column; gap: 8px; max-height: 520px; overflow-y: auto; }
+.chat:empty { display: none; }
+.msg { padding: 9px 12px; border-radius: 12px; font-size: 0.9rem; line-height: 1.6; max-width: 92%; word-break: break-word; }
+.msg.me { align-self: flex-end; background: var(--accent); color: var(--accent-text); white-space: pre-wrap; }
+.msg.bot { align-self: flex-start; background: var(--surface-2); }
+.msg.bot p { margin: 0 0 6px; }
+.msg.bot p:last-child { margin-bottom: 0; }
+.msg.bot ul { margin: 4px 0 6px; padding-left: 20px; }
+.msg.pending { color: var(--text-secondary); }
+.msg.err { background: var(--warn-bg); color: var(--warn-text); }
+.ai-form { margin-top: 10px; }
+.ai-form textarea { height: auto; padding: 8px 10px; resize: vertical; }
+.ai-actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 8px; }
