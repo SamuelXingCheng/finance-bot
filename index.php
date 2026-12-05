@@ -181,16 +181,19 @@ if (!$accounts): ?>
         <?php if ($b['shortened']): ?>
         <p class="muted small">歷史資料從 <?= h($b['first_date']) ?> 才開始，所以比較區間比「<?= h(CHANGE_LABELS[$k]) ?>」短。</p>
         <?php endif; ?>
-        <ul class="why-list">
-          <?php foreach ($b['by_type'] as $t => $v): if (abs($v['delta']) < 1) continue; ?>
-          <li>
-            <span class="swatch s-<?= h($t) ?>"></span>
-            <span class="why-name"><?= h(ACCOUNT_TYPES[$t] ?? $t) ?></span>
-            <span class="muted small why-range"><?= twd($v['start']) ?> → <?= twd($v['end']) ?></span>
-            <strong class="<?= signed_cls($v['delta']) ?>"><?= signed_twd($v['delta']) ?></strong>
-          </li>
+        <?php $maxDelta = max(1.0, ...array_values(array_map(fn($v) => abs($v['delta']), $b['by_type']))); ?>
+        <div class="dv" role="list" aria-label="各類型對淨值的影響">
+          <?php foreach ($b['by_type'] as $t => $v): if (abs($v['delta']) < 1) continue;
+            $pct = round(abs($v['delta']) / $maxDelta * 50, 1);
+            $tip = (ACCOUNT_TYPES[$t] ?? $t) . '：' . twd($v['start']) . ' → ' . twd($v['end']) . '（' . signed_twd($v['delta']) . '）'; ?>
+          <div class="dv-row" role="listitem" title="<?= h($tip) ?>" tabindex="0" aria-label="<?= h($tip) ?>">
+            <div class="dv-name"><span class="swatch s-<?= h($t) ?>"></span><?= h(ACCOUNT_TYPES[$t] ?? $t) ?>
+              <div class="muted small dv-range"><?= twd($v['start']) ?> → <?= twd($v['end']) ?></div></div>
+            <div class="dv-track"><span class="dv-bar <?= $v['delta'] > 0 ? 'pos' : 'neg' ?>" style="width: <?= $pct ?>%"></span></div>
+            <strong class="dv-val <?= signed_cls($v['delta']) ?>"><?= signed_twd($v['delta']) ?></strong>
+          </div>
           <?php endforeach; ?>
-        </ul>
+        </div>
         <?php if ($b['movers']): ?>
         <div class="why-sub">變動最大的帳戶</div>
         <ul class="why-list">
