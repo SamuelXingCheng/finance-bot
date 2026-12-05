@@ -3,6 +3,7 @@
 // 帳戶與餘額快照。加密貨幣也是一般帳戶（type = Crypto，幣別填 BTC/ETH 等）。
 require_once __DIR__ . '/Database.php';
 require_once __DIR__ . '/ExchangeRateService.php';
+require_once __DIR__ . '/PriceService.php';
 
 class AssetService {
     private $pdo;
@@ -330,7 +331,7 @@ class AssetService {
 
 
     public function getAccounts(int $userId): array {
-        $sql = "SELECT name, type, balance, currency_unit, last_updated_at 
+        $sql = "SELECT name, type, balance, currency_unit, last_updated_at, symbol, quantity, cost_basis
                 FROM accounts 
                 WHERE user_id = :userId 
                 ORDER BY type ASC, balance DESC";
@@ -338,17 +339,70 @@ class AssetService {
             $stmt = $this->pdo->prepare($sql);
             $stmt->execute([':userId' => $userId]);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-            // 附上換算成台幣的金額（負債也是正數，由前端扣除）
-            $rateService = new ExchangeRateService();
-            $usdTwd = $rateService->getUsdTwdRate();
-            foreach ($rows as &$row) {
-                $row['twd_value'] = round((float)$row['balance'] * $rateService->getRateToUSD($row['currency_unit']) * $usdTwd, 0);
-            }
-            unset($row);
-            return $rows;
         } catch (PDOException $e) {
             return [];
+        }
+
+        $rateService = new ExchangeRateService();
+        $usdTwd = $rateService->getUsdTwdRate();
+
+        // 用股數記錄的帳戶：依最新股價重算市值；市值變了就寫入今天的快照，淨值趨勢才會跟著股價動
+        $items = [];
+        foreach ($rows as $r) if (self::isHolding($r)) $items[] = [$r['symbol'], $r['currency_unit']];
+        $prices = $items ? (new PriceService())->getPrices($items) : [];
+
+        foreach ($rows as &$row) {
+            $row['symbol'] = (string)($row['symbol'] ?? '');
+            $row['quantity'] = (float)($row['quantity'] ?? 0);
+            $row['cost_basis'] = (float)($row['cost_basis'] ?? 0);
+            $row['holding'] = self::isHolding($row);
+            $row['price'] = null;
+            if ($row['holding']) {
+                $p = $prices[strtoupper($row['symbol']) . '|' . strtoupper($row['currency_unit'])] ?? null;
+                if ($p) {
+                    $price = $this->convertPrice($rateService, $p['price'], $p['currency'], $row['currency_unit']);
+                    $row['price'] = $price;
+                    $row['price_updated_at'] = $p['updated_at'] ?? null;
+                    $value = round($row['quantity'] * $price, 2);
+                    if (abs($value - (float)$row['balance']) >= 0.5) {
+                        if ($this->upsertAccountBalance($userId, $row['name'], $value, $row['type'], $row['currency_unit'], date('Y-m-d'))) {
+                            $row['balance'] = $value;
+                            $row['last_updated_at'] = date('Y-m-d H:i:s');
+                        }
+                    }
+                }
+            }
+            // 附上換算成台幣的金額（負債也是正數，由前端扣除）
+            $row['twd_value'] = round((float)$row['balance'] * $rateService->getRateToUSD($row['currency_unit']) * $usdTwd, 0);
+        }
+        unset($row);
+        return $rows;
+    }
+
+    public static function isHolding(array $a): bool {
+        return trim((string)($a['symbol'] ?? '')) !== '' && (float)($a['quantity'] ?? 0) > 0;
+    }
+
+    /** 股價換成帳戶幣別（例如帳戶記 TWD、股票報價是 USD） */
+    public function convertPrice(ExchangeRateService $rates, float $price, string $from, string $to): float {
+        $from = strtoupper($from); $to = strtoupper($to);
+        if ($from === '' || $from === $to) return $price;
+        $toUsd = $rates->getRateToUSD($to);
+        return $toUsd > 0 ? $price * $rates->getRateToUSD($from) / $toUsd : $price;
+    }
+
+    /**
+     * 設定帳戶的持股（代號、股數、成本總額）。symbol 為空字串代表改回直接填市值。
+     */
+    public function setHolding(int $userId, string $name, string $currency, string $symbol, float $quantity, float $costBasis): bool {
+        try {
+            $sym = strtoupper(trim($symbol));
+            return $this->pdo->prepare("UPDATE accounts SET symbol = ?, quantity = ?, cost_basis = ?, last_updated_at = last_updated_at
+                                        WHERE user_id = ? AND name = ? AND currency_unit = ?")
+                ->execute([$sym === '' ? null : $sym, $sym === '' ? 0 : $quantity, $sym === '' ? 0 : $costBasis, $userId, $name, strtoupper($currency)]);
+        } catch (PDOException $e) {
+            error_log('setHolding failed: ' . $e->getMessage());
+            return false;
         }
     }
 

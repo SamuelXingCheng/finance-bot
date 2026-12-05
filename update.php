@@ -23,6 +23,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$a) continue;
         $v = $balances[$i] ?? '';
         if ($v === '' || !is_numeric($v)) continue;           // 空白 = 不更新
+        if ($a['holding']) {
+            // 持股帳戶填的是股數：改股數後用目前股價重算市值
+            if ((float)$v === (float)$a['quantity'] && empty($_POST['all'])) continue;
+            if ((float)$v <= 0) continue;
+            $price = $a['price'] ?? ($a['quantity'] > 0 ? (float)$a['balance'] / $a['quantity'] : 0);
+            if ($assetService->upsertAccountBalance($uid, $a['name'], (float)$v * $price, $a['type'], $a['currency_unit'], $date)) {
+                $assetService->setHolding($uid, $a['name'], $a['currency_unit'], $a['symbol'], (float)$v, $a['cost_basis']);
+                $saved++;
+            }
+            continue;
+        }
         if ((float)$v === (float)$a['balance'] && empty($_POST['all'])) continue; // 沒變動就跳過
         if ($assetService->upsertAccountBalance($uid, $a['name'], (float)$v, $a['type'], $a['currency_unit'], $date)) $saved++;
     }
@@ -36,13 +47,13 @@ page_header('一次更新｜資產管理'); ?>
       <?= csrf_field() ?>
       <div class="card-head"><h3>一次更新所有帳戶</h3></div>
       <label>快照日期<input class="input" type="date" name="date" value="<?= h(date('Y-m-d')) ?>" required></label>
-      <p class="muted small">只會儲存數字有變動的帳戶。帳戶餘額沒變但也想記一筆，請勾選下方選項。</p>
+      <p class="muted small">只會儲存數字有變動的帳戶。股票帳戶填的是股數，市值會用最新股價自動算。帳戶餘額沒變但也想記一筆，請勾選下方選項。</p>
       <div class="bulk">
         <?php foreach ($accounts as $i => $a): ?>
         <label class="bulk-row">
-          <span class="bulk-name"><?= h($a['name']) ?> <span class="tag"><?= h($a['currency_unit']) ?></span></span>
+          <span class="bulk-name"><?= h($a['name']) ?> <span class="tag"><?= h($a['holding'] ? $a['symbol'] . ' 股數' : $a['currency_unit']) ?></span></span>
           <input type="hidden" name="name[<?= $i ?>]" value="<?= h($a['name'] . '|' . $a['currency_unit']) ?>">
-          <input class="input" type="number" step="any" inputmode="decimal" name="balance[<?= $i ?>]" value="<?= h((float)$a['balance']) ?>">
+          <input class="input" type="number" step="any" inputmode="decimal" name="balance[<?= $i ?>]" value="<?= h($a['holding'] ? $a['quantity'] : (float)$a['balance']) ?>">
         </label>
         <?php endforeach; ?>
       </div>

@@ -200,3 +200,13 @@ a { color: var(--accent); }
 #tx-more { margin-top: 8px; }
 .sync-note { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .sync-note form { margin: 0; }
+
+/* 股數 */
+.shares-box { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px 2px; margin-bottom: 10px; background: var(--bg); }
+.shares-box .check { margin-bottom: 10px; color: var(--text); }
+.holding-now { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 8px 0 10px; border-top: 1px solid var(--grid); }
+.holding-now div { display: flex; flex-direction: column; font-size: 0.85rem; }
+.holding-now strong { font-variant-numeric: tabular-nums; font-size: 0.95rem; }
+.holding-now .pos { color: var(--up); }
+.holding-now .neg { color: var(--down); }
+[hidden] { display: none !important; }
