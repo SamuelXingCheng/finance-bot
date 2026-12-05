@@ -15,7 +15,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) $date = date('Y-m-d');
     $names = $_POST['name'] ?? [];
     $balances = $_POST['balance'] ?? [];
-    $byName = array_column($accounts, null, 'name');
+    $byName = [];
+    foreach ($accounts as $a) $byName[$a['name'] . '|' . $a['currency_unit']] = $a;
     $saved = 0;
     foreach ($names as $i => $n) {
         $a = $byName[$n] ?? null;
@@ -40,7 +41,7 @@ page_header('一次更新｜資產管理'); ?>
         <?php foreach ($accounts as $i => $a): ?>
         <label class="bulk-row">
           <span class="bulk-name"><?= h($a['name']) ?> <span class="tag"><?= h($a['currency_unit']) ?></span></span>
-          <input type="hidden" name="name[<?= $i ?>]" value="<?= h($a['name']) ?>">
+          <input type="hidden" name="name[<?= $i ?>]" value="<?= h($a['name'] . '|' . $a['currency_unit']) ?>">
           <input class="input" type="number" step="any" inputmode="decimal" name="balance[<?= $i ?>]" value="<?= h((float)$a['balance']) ?>">
         </label>
         <?php endforeach; ?>
