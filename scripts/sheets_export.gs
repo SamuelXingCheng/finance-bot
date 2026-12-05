@@ -54,7 +54,46 @@ function doGet(e) {
                 fields: ['id', 'date', 'store', 'item', 'category', 'subcategory', 'payment', 'source', 'jpy', 'project'],
                 rows: rows,
                 item_fields: ['txid', 'name', 'subcategory', 'paid', 'discount', 'list', 'tax', 'jp'],
-                items: items_() });
+                items: items_(),
+                fixed_fields: ['item', 'flow', 'category', 'subcategory', 'frequency', 'amount', 'currency', 'vendor', 'code'],
+                fixed: fixed_(),
+                rates: rates_() });
+}
+
+// 固定收支（選用）：網站「保費」卡用。沒有這個分頁就回傳空陣列。
+function fixed_() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('固定收支');
+  if (!sh) return [];
+  var v = sh.getDataRange().getValues();
+  var head = v.shift().map(String);
+  var c = { item: head.indexOf('項目'), flow: head.indexOf('收支'), cat: head.indexOf('分類'), sub: head.indexOf('子分類'),
+            freq: head.indexOf('頻率'), amt: head.indexOf('帳單金額'), cur: head.indexOf('幣別') };
+  for (var k in c) if (c[k] < 0) return [];
+  var vi = head.indexOf('供應商／方案'), ci = head.indexOf('契約末四碼');   // 選用
+  var out = [];
+  v.forEach(function (r) {
+    if (!r[c.item]) return;
+    var a = Number(String(r[c.amt]).replace(/,/g, ''));
+    if (!isFinite(a)) return;
+    out.push([String(r[c.item]), String(r[c.flow]), String(r[c.cat]), String(r[c.sub]), String(r[c.freq]), a, String(r[c.cur]),
+              vi >= 0 ? String(r[vi]).trim() : '', ci >= 0 ? String(r[ci]).trim() : '']);
+  });
+  return out;
+}
+
+// 匯率（選用）：[月份 yyyy-mm, 幣別, 1 JPY 兌該幣]，最近兩年內的月份
+function rates_() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('匯率');
+  if (!sh) return [];
+  var v = sh.getDataRange().getValues();
+  v.shift();
+  var out = [];
+  v.forEach(function (r) {
+    var m = r[0] instanceof Date ? Utilities.formatDate(r[0], TZ, 'yyyy-MM') : String(r[0]).slice(0, 7);
+    var n = Number(r[2]);
+    if (m && r[1] && isFinite(n) && n > 0) out.push([m, String(r[1]), n]);
+  });
+  return out;
 }
 
 // 品項明細：沒有這個分頁、或欄位不齊，就回傳空陣列（消費頁照常運作，只是沒有品項可展開）

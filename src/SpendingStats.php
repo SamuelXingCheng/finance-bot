@@ -62,11 +62,15 @@ class SpendingStats {
 
     private array $rows;
     private array $items;
+    private array $fixed;
+    private array $rates;
     private string $today;
 
-    public function __construct(array $rows, array $items = [], ?string $today = null) {
+    public function __construct(array $rows, array $items = [], ?string $today = null, array $fixed = [], array $rates = []) {
         $this->rows = $rows;
         $this->items = $items;
+        $this->fixed = $fixed;
+        $this->rates = $rates;
         $this->today = $today ?? date('Y-m-d');
     }
 
@@ -163,6 +167,49 @@ class SpendingStats {
         return ['grand' => $grand, 'list' => $out];
     }
 
+    /**
+     * 保費（記帳表「固定收支」裡子分類是「壽險」的列）：每人每年多少、全家每月多少，換成日圓。
+     * 年繳／月繳都換成「每年」再除以 12；換日圓用「匯率」分頁最新月份（和交易表同一套）。
+     * 和交易表裡已記錄的壽險扣款是兩個來源，不要相加；$logged 是交易表完整月份壽險的月平均（日圓），只供對照。
+     */
+    public function premiums(): array {
+        $latest = [];
+        foreach ($this->rates as $r) { if (!isset($latest[$r[1]]) || $r[0] > $latest[$r[1]][0]) $latest[$r[1]] = [$r[0], $r[2]]; }
+        $by = []; $missing = [];
+        $jpy = 0.0; $nPolicies = 0; $nPaying = 0;
+        foreach ($this->fixed as $f) {
+            if ($f[1] !== '支出' || $f[3] !== '壽險') continue;
+            $annual = strpos($f[4], '每月') !== false ? $f[5] * 12 : (strpos($f[4], '每年') !== false ? $f[5] : null);
+            if ($annual === null) continue;
+            $cur = $f[6];
+            $perJpy = $cur === 'JPY' ? 1.0 : ($latest[$cur][1] ?? null);
+            if ($perJpy === null) { $missing[$cur] = 1; continue; }
+            $annualJpy = $annual / $perJpy;
+            // 項目寫成「保費｜被保險人｜保單名稱」；只寫「保費（姓名）」或其他格式時整個當作被保險人
+            $parts = array_map('trim', explode('｜', $f[0]));
+            if (count($parts) >= 3) { $who = $parts[1]; $policy = implode('｜', array_slice($parts, 2)); }
+            else { $who = trim(preg_replace('/^保費[（(]?|[）)]$/u', '', $f[0])) ?: $f[0]; $policy = ''; }
+            $o = &$by[$who];
+            $o = $o ?? ['name' => $who, 'annual' => 0.0, 'cur' => $cur, 'annual_jpy' => 0.0, 'monthly_jpy' => 0.0, 'policies' => []];
+            if ($o['cur'] !== $cur) $o['cur'] = '混合';
+            $o['annual'] += $annual; $o['annual_jpy'] += $annualJpy; $o['monthly_jpy'] += $annualJpy / 12;
+            $o['policies'][] = ['name' => $policy, 'vendor' => $f[7] ?? '', 'code' => $f[8] ?? '', 'annual' => $annual, 'cur' => $cur,
+                                'annual_jpy' => $annualJpy, 'paid_up' => $annual == 0];
+            unset($o);
+            $jpy += $annualJpy; $nPolicies++; if ($annual > 0) $nPaying++;
+        }
+        $people = array_values($by);
+        $ms = $this->months();
+        $logged = 0; $n = count($ms['full']);
+        foreach ($this->rows as $r) if ($r[5] === '壽險' && in_array(substr($r[1], 0, 7), $ms['full'], true)) $logged += $r[8];
+        return [
+            'people' => $people, 'annual_jpy' => $jpy, 'monthly_jpy' => $jpy / 12,
+            'n_policies' => $nPolicies, 'n_paying' => $nPaying,
+            'rate_month' => $latest['TWD'][0] ?? null, 'missing' => array_keys($missing),
+            'logged_monthly_jpy' => $n ? $logged / $n : null, 'logged_months' => $n,
+        ];
+    }
+
     /** 家庭成員：.env 的 HOUSEHOLD_ADULTS（預設 2）與 HOUSEHOLD_KIDS（小孩生日，逗號分隔，只用來算年齡） */
     public function household(): array {
         $adults = defined('HOUSEHOLD_ADULTS') && HOUSEHOLD_ADULTS !== '' ? (int)HOUSEHOLD_ADULTS : 2;
@@ -206,6 +253,21 @@ class SpendingStats {
         $L[] = '- 合計：我們 ' . $y($all['survey']['mine']) . '，日本 4 人家庭平均 ' . $y($all['survey']['avg']) . '；另有保費與稅 每月平均 ' . $y($all['survey']['excluded']);
         $L[] = '注意：家計調查的「居住」平均很低，是因為多數家庭住自有房屋不付房租；家計調查的 4 人家庭小孩年齡不一，教育費多半來自學齡兒童。';
 
+        $pm = $this->premiums();
+        if ($pm['people']) {
+            $L[] = '';
+            $L[] = '【全年保費（記帳表「固定收支」的年繳保費，家人姓名已用成員編號代替，換算日圓用 ' . ($pm['rate_month'] ?? '?') . ' 匯率）】';
+            // 不把家人的姓名送給 AI 服務：用「成員 1、2…」（照固定收支的列順序）代替；保單名稱和保險公司會送出（AI 才能回答每張保單的問題）
+            foreach ($pm['people'] as $i => $p) {
+                $L[] = '- 成員 ' . ($i + 1) . '：每年 ' . number_format($p['annual']) . ' ' . $p['cur'] . '（約 ' . $y($p['annual_jpy']) . '），每月約 ' . $y($p['monthly_jpy']);
+                foreach ($p['policies'] as $pol) {
+                    $L[] = '    · ' . trim($pol['vendor'] . ' ' . $pol['name']) . '：' . ($pol['paid_up'] ? '已繳清' : '每年 ' . number_format($pol['annual']) . ' ' . $pol['cur']);
+                }
+            }
+            $L[] = '- 共 ' . $pm['n_policies'] . ' 張保單，繳費中 ' . $pm['n_paying'] . ' 張。';
+            $L[] = '- 全家合計：每年約 ' . $y($pm['annual_jpy']) . '，每月約 ' . $y($pm['monthly_jpy']);
+            if ($pm['logged_monthly_jpy'] !== null) $L[] = '- 另外，交易表裡已記錄的壽險扣款，完整月份平均每月 ' . $y($pm['logged_monthly_jpy']) . '。這是同一筆保費的部分實際扣款紀錄，和上面的年保費是兩個來源，不要相加，也不一定一致（有些保費可能不是用記帳表裡的卡繳）。';
+        }
         $pj = $this->projects();
         if ($pj['list']) {
             $L[] = '';

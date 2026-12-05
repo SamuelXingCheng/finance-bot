@@ -384,3 +384,8 @@ a { color: var(--accent); }
 .proj-stack { height: 10px; }
 .proj-months { display: flex; gap: 6px; align-items: flex-end; overflow-x: auto; margin-top: 6px; }
 .proj-tx { margin-top: 4px; }
+
+/* 總覽：保費 */
+#prem-card .hero-sub { margin-bottom: 14px; }
+.prem-pol { margin-top: 6px; }
+#o-prem > li { padding-bottom: 6px; }

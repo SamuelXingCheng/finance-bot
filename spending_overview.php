@@ -9,10 +9,11 @@ $uid = require_login();
 $svc = new SpendingService();
 $t0 = microtime(true);
 $data = $svc->isConfigured() ? $svc->get() : ['rows' => [], 'items' => [], 'age' => null, 'error' => null];
-$stats = new SpendingStats($data['rows'], $data['items']);
+$stats = new SpendingStats($data['rows'], $data['items'], null, $data['fixed'], $data['rates']);
 $payload = $data['rows'] ? [
     'modes' => ['n' => $stats->build(false), 'd' => $stats->build(true), 'p' => $stats->build(false, true), 'dp' => $stats->build(true, true)],
     'projects' => $stats->projects(),
+    'premiums' => $stats->premiums(),
 ] : null;
 $hh = $stats->household();
 $aiReady = (new GeminiService())->isConfigured();
@@ -64,6 +65,13 @@ if (!$payload): ?>
       <div class="card-head"><h3>專案</h3><span class="muted small">記帳表「專案」欄，不受上面開關影響</span></div>
       <ul class="proj-list" id="o-proj"></ul>
       <p class="muted small ov-foot">專案是另一種標籤，不改變分類：專案裡的支出仍然算在上面的分類和總額裡，只是可以單獨看。要新增專案，在記帳表「交易」分頁最右邊的「專案」欄填名稱，同一個專案用同一個名字，再按「更新記帳表資料」。</p>
+    </section>
+
+    <section class="card" id="prem-card">
+      <div class="card-head"><h3>保費</h3><span class="muted small">記帳表「固定收支」的年保費</span></div>
+      <div class="hero-sub" id="o-prem-sum"></div>
+      <ul class="rank" id="o-prem"></ul>
+      <p class="muted small ov-foot" id="o-prem-note"></p>
     </section>
 
     <section class="card">
@@ -253,6 +261,33 @@ if (!$payload): ?>
           (isOpen ? '<ul class="tx-items proj-tx">' + o.tx.map(function (t) { return '<li><span class="ti-name"><span class="muted small">' + esc(t[0].slice(5).replace('-', '/')) + '</span> ' + esc(t[1]) + '<span class="muted small ti-sub">' + esc(t[2]) + '</span></span><span class="ti-amt">' + yen(t[3]) + '</span></li>'; }).join('') + '</ul>' : '') + '</li>';
       }).join('');
     }
+    // ---- 保費 ----
+    function renderPremiums() {
+      var P = D.premiums, card = $('prem-card');
+      if (!P.people.length) {
+        $('o-prem-sum').innerHTML = ''; $('o-prem').innerHTML = '<li class="muted small">還沒有保費資料。在記帳表「固定收支」新增子分類是「壽險」、頻率是「每年」或「每月」的列就會出現；如果已經有，請重貼並部署新版 Apps Script（scripts/sheets_export.gs）。</li>';
+        $('o-prem-note').textContent = ''; return;
+      }
+      $('o-prem-sum').innerHTML = '<div><span class="muted">全家每月</span><strong>' + yen(P.monthly_jpy) + '</strong></div><div><span class="muted">全家每年</span><strong>' + yen(P.annual_jpy) + '</strong></div><div><span class="muted">保單</span><strong>' + P.n_policies + ' 張（繳費中 ' + P.n_paying + '）</strong></div>';
+      var mx = Math.max.apply(null, P.people.map(function (p) { return p.annual_jpy; })) || 1;
+      $('o-prem').innerHTML = P.people.slice().sort(function (a, b) { return b.annual_jpy - a.annual_jpy; }).map(function (p) {
+        var pols = p.policies.slice().sort(function (a, b) { return b.annual - a.annual; }).map(function (x) {
+          var label = esc((x.vendor ? x.vendor + ' ' : '') + (x.name || ''));
+          return '<li><span class="ti-name">' + label + (x.code ? '<span class="muted small ti-sub">' + esc(x.code) + '</span>' : '') + '</span><span class="ti-amt">' +
+            (x.paid_up ? '<span class="tag">已繳清</span>' : Math.round(x.annual).toLocaleString('ja-JP') + ' ' + esc(x.cur)) + '</span></li>';
+        }).join('');
+        return '<li><div class="rank-row"><span class="rank-name"><strong>' + esc(p.name) + '</strong></span><span class="muted small">每年 ' + Math.round(p.annual).toLocaleString('ja-JP') + ' ' + esc(p.cur) + '・每月約 ' + yen(p.monthly_jpy) + '</span><strong>' + yen(p.annual_jpy) + '</strong></div>' +
+          '<div class="rank-bar"><span style="width:' + (p.annual_jpy / mx * 100).toFixed(1) + '%"></span></div>' +
+          (p.policies.length && p.policies[0].name ? '<ul class="tx-items prem-pol">' + pols + '</ul>' : '') + '</li>';
+      }).join('');
+      var note = '換算成日圓用 ' + esc(P.rate_month || '') + ' 的匯率。';
+      if (P.missing.length) note += ' 找不到 ' + P.missing.map(esc).join('、') + ' 的匯率，那幾列沒有計入。';
+      if (P.logged_monthly_jpy !== null) note += ' 交易表裡已記錄的壽險扣款，完整月份平均每月 ' + yen(P.logged_monthly_jpy) + '，是同一筆保費的部分扣款紀錄，和這裡是兩個來源，不要相加（每月統計仍照實際扣款算，不受這張卡影響）。';
+      note += ' 問 AI 時，家人的姓名不會送出去（AI 只看到「成員 1、2…」），但保險公司和保單名稱會送出，AI 才能回答每張保單的問題。';
+      $('o-prem-note').innerHTML = note;
+    }
+    renderPremiums();
+
     $('o-proj').addEventListener('click', function (e) {
       var b = e.target.closest('.proj-head'); if (!b) return;
       openProj[b.dataset.proj] = !openProj[b.dataset.proj]; renderProjects();
