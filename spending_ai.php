@@ -35,7 +35,7 @@ if ($action === 'ask') {
     if (!$svc->isConfigured()) $out(['ok' => false, 'error' => '尚未設定記帳表連線。']);
 
     $data = $svc->get();
-    $stats = new SpendingStats($data['rows'], $data['items']);
+    $stats = new SpendingStats($data['rows'], $data['items'], null, $data['fixed'], $data['rates']);
     $age = $data['age'];
     $system = "你是這個家庭的記帳助理，根據下面的消費資料回答問題。\n"
         . "規則：\n"

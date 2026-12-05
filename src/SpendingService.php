@@ -20,7 +20,7 @@ class SpendingService {
     }
 
     /**
-     * @return array{rows: array, items: array, fetched_at: ?string, age: ?int, error: ?string}
+     * @return array{rows: array, items: array, fixed: array, rates: array, fetched_at: ?string, age: ?int, error: ?string}
      */
     public function get(bool $force = false): array {
         $cache = $this->readCache();
@@ -43,6 +43,8 @@ class SpendingService {
         return [
             'rows' => is_array($data['rows'] ?? null) ? $data['rows'] : [],
             'items' => is_array($data['items'] ?? null) ? $data['items'] : [],
+            'fixed' => is_array($data['fixed'] ?? null) ? $data['fixed'] : [],
+            'rates' => is_array($data['rates'] ?? null) ? $data['rates'] : [],
             'fetched_at' => $cache['fetched_at'] ?? null,
             'age' => $cache['age'] ?? null,
             'error' => $error,
@@ -97,8 +99,20 @@ class SpendingService {
             if (!is_array($it) || count($it) < 4 || (string)$it[0] === '' || (string)$it[1] === '') continue;
             $items[] = [(string)$it[0], (string)$it[1], (string)$it[2], (int)$it[3], (string)($it[4] ?? ''), (int)($it[5] ?? 0), (int)($it[6] ?? 0), (string)($it[7] ?? '')];
         }
+        // 固定收支（選用）：[項目, 收支, 分類, 子分類, 頻率, 金額, 幣別]
+        $fixed = [];
+        foreach ((array)($data['fixed'] ?? []) as $f) {
+            if (!is_array($f) || count($f) < 7) continue;
+            $fixed[] = [(string)$f[0], (string)$f[1], (string)$f[2], (string)$f[3], (string)$f[4], (float)$f[5], (string)$f[6]];
+        }
+        // 匯率（選用）：[月份, 幣別, 1 JPY 兌該幣]
+        $rates = [];
+        foreach ((array)($data['rates'] ?? []) as $x) {
+            if (!is_array($x) || count($x) < 3 || !preg_match('/^\d{4}-\d{2}$/', (string)$x[0]) || (float)$x[2] <= 0) continue;
+            $rates[] = [(string)$x[0], (string)$x[1], (float)$x[2]];
+        }
         $pdo->prepare("UPDATE sheet_cache SET body = ?, fetched_at = NOW() WHERE name = ?")
-            ->execute([json_encode(['rows' => $rows, 'items' => $items], JSON_UNESCAPED_UNICODE), self::KEY]);
+            ->execute([json_encode(['rows' => $rows, 'items' => $items, 'fixed' => $fixed, 'rates' => $rates], JSON_UNESCAPED_UNICODE), self::KEY]);
         return null;
     }
 
