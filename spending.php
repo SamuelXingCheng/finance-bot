@@ -86,7 +86,7 @@ if (!$rows): ?>
     </section>
 
     <section class="card">
-      <div class="card-head"><h3>每天花多少</h3><span class="muted small">不含固定支出</span></div>
+      <div class="card-head"><h3>每天花多少</h3><span class="muted small">不含固定支出、機票、旅行、保費</span></div>
       <div class="cal" id="cal"></div>
       <div class="cal-scale muted small" id="cal-scale"></div>
       <h4 class="sub-head">星期幾花最多 <span class="muted small" id="wk-note"></span></h4>
@@ -392,7 +392,7 @@ if (!$rows): ?>
     function renderCalendar(m, mRows) {
       var y = +m.slice(0, 4), mo = +m.slice(5), dim = new Date(y, mo, 0).getDate();
       var byDay = {}, cnt = {};
-      mRows.forEach(function (r) { if (FIXED.indexOf(r[5]) >= 0) return; var d = +r[1].slice(8, 10); byDay[d] = (byDay[d] || 0) + r[8]; cnt[d] = (cnt[d] || 0) + 1; });
+      mRows.forEach(function (r) { if (FIXED.indexOf(r[5]) >= 0 || !isDaily(r)) return; var d = +r[1].slice(8, 10); byDay[d] = (byDay[d] || 0) + r[8]; cnt[d] = (cnt[d] || 0) + 1; });
       var vals = Object.keys(byDay).map(function (k) { return byDay[k]; }).filter(function (x) { return x > 0; }).sort(function (a, b) { return a - b; });
       // 依當月有花錢的日子分五級（分位數），一兩天大筆不會讓其他天全變淡
       var cuts = [0.2, 0.4, 0.6, 0.8].map(function (q) { return vals.length ? vals[Math.min(vals.length - 1, Math.floor(vals.length * q))] : 0; });
@@ -412,7 +412,7 @@ if (!$rows): ?>
 
       // 星期分布：全部月份，每個星期幾的平均花費（有資料的期間內，沒花錢的日子也算進平均）
       var wsum = [0, 0, 0, 0, 0, 0, 0], wdays = [0, 0, 0, 0, 0, 0, 0], dates = {};
-      rows.forEach(function (r) { if (FIXED.indexOf(r[5]) >= 0) return; var w = (new Date(r[1] + 'T00:00:00').getDay() + 6) % 7; wsum[w] += r[8]; dates[r[1]] = 1; });
+      rows.forEach(function (r) { if (FIXED.indexOf(r[5]) >= 0 || !isDaily(r)) return; var w = (new Date(r[1] + 'T00:00:00').getDay() + 6) % 7; wsum[w] += r[8]; dates[r[1]] = 1; });
       var ds = Object.keys(dates).sort();
       if (ds.length) {
         for (var t = new Date(ds[0] + 'T00:00:00'), end = new Date(ds[ds.length - 1] + 'T00:00:00'); t <= end; t.setDate(t.getDate() + 1)) wdays[(t.getDay() + 6) % 7]++;
