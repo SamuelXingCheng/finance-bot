@@ -217,3 +217,18 @@ a { color: var(--accent); }
 .snap-tools .btn { margin-left: auto; }
 .snap-tools .btn:disabled { opacity: 0.4; cursor: default; }
 .snap-row { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text); font-size: 0.9rem; cursor: pointer; }
+
+/* 變動原因 */
+.why-total { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.why-total strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+.why-total .up, .why-list .up { color: var(--up); }
+.why-total .down, .why-list .down { color: var(--down); }
+.why-list { list-style: none; padding: 0; margin: 0 0 10px; display: flex; flex-direction: column; gap: 6px; }
+.why-list li { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; }
+.why-list .swatch { margin-right: 0; }
+.why-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.why-range { display: none; }
+.why-list strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.why-sub { margin: 12px 0 6px; font-size: 0.8rem; color: var(--text-secondary); }
+.why-ai { margin: 12px 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
+@media (min-width: 520px) { .why-range { display: inline; } }
