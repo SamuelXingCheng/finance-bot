@@ -412,3 +412,5 @@ a { color: var(--accent); }
 .cf-warn { margin: 0; padding-left: 18px; font-size: 0.85rem; color: var(--warn-text); display: flex; flex-direction: column; gap: 4px; }
 #c-end { flex-wrap: wrap; row-gap: 10px; }
 .card-head h3 { flex: none; }
+.cf-head { align-items: flex-start; margin-bottom: 4px; }
+.cf-head .hero-label { margin-bottom: 0; }

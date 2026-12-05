@@ -18,7 +18,10 @@ page_header('現金流｜資產管理'); ?>
 <?php endif; ?>
 
     <section class="card hero">
-      <div class="hero-label">每月淨值變化 <span class="muted small">（現在的收入 − 支出，不含增值）</span></div>
+      <div class="card-head cf-head">
+        <div class="hero-label">每月淨值變化 <span class="muted small">（現在的收入 − 支出，不含增值）</span></div>
+        <div class="seg" id="c-cur" role="group" aria-label="顯示幣別"><button type="button" data-c="JPY" class="active">日圓</button><button type="button" data-c="TWD">台幣</button></div>
+      </div>
       <div class="hero-value" id="c-flow">—</div>
       <div class="muted small" id="c-speed"></div>
       <div class="hero-sub cf-sub">
@@ -79,9 +82,14 @@ page_header('現金流｜資產管理'); ?>
     var D = <?= json_encode($cf, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
     var $ = function (id) { return document.getElementById(id); };
     var esc = function (s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; };
-    var yen = function (x) { return '¥' + Math.round(x).toLocaleString('ja-JP'); };
+    // 所有金額內部都是日圓；顯示時才換成選的幣別（1 TWD = D.twd_jpy 日圓）
+    var showCur = 'JPY';
+    try { if (localStorage.getItem('cf-cur') === 'TWD' && D.twd_jpy > 0) showCur = 'TWD'; } catch (e) {}
+    var conv = function (x) { return showCur === 'TWD' ? x / D.twd_jpy : x; };
+    var sym = function () { return showCur === 'TWD' ? 'NT$' : '¥'; };
+    var yen = function (x) { return sym() + Math.round(conv(x)).toLocaleString('ja-JP'); };
     var signed = function (x) { return (x >= 0 ? '+' : '−') + yen(Math.abs(x)); };
-    var man = function (x) { return (x < 0 ? '−' : '') + '¥' + (Math.abs(x) / 10000).toLocaleString('ja-JP', { maximumFractionDigits: Math.abs(x) >= 1e6 ? 0 : 1 }) + ' 萬'; };
+    var man = function (x) { var c = conv(x); return (c < 0 ? '−' : '') + sym() + (Math.abs(c) / 10000).toLocaleString('ja-JP', { maximumFractionDigits: Math.abs(c) >= 1e6 ? 0 : 1 }) + ' 萬'; };
     var num = function (x, cur) { return Math.round(x).toLocaleString('ja-JP') + ' ' + cur; };
     var ym = function (m) { return m.slice(0, 4) + '/' + (+m.slice(5)); };
     var addMonth = function (m, k) { var y = +m.slice(0, 4), mo = +m.slice(5) - 1 + k; y += Math.floor(mo / 12); mo = ((mo % 12) + 12) % 12; return y + '-' + String(mo + 1).padStart(2, '0'); };
@@ -174,6 +182,7 @@ page_header('現金流｜資產管理'); ?>
       $('c-proj-note').textContent = custom !== null ? '增值假設每年 ' + custom + '%' : '增值用各檔歷史年增率';
     }
 
+    function renderLists() {
     // ---- 收入清單 ----
     var incHtml = D.incomes.map(function (i) {
       var when = i.start && !i.active ? ym(i.start) + ' 起' : (i.end ? '到 ' + ym(i.end) : '');
@@ -211,7 +220,7 @@ page_header('現金流｜資產管理'); ?>
             '<td class="num">' + (h.cagr === null || h.cagr === undefined ? '<span class="muted">' + (h.fetched ? '不足 3 年' : '抓不到') + '</span>' : pct(h.cagr) + '<div class="muted small">過去 ' + h.years + ' 年</div>') + '</td></tr>';
         }).join('') + '</tbody>';
     } else {
-      $('c-hold').outerHTML = '<p class="muted small">還沒有用代號＋股數記錄的帳戶。</p>';
+      $('c-hold').innerHTML = '<tbody><tr><td class="muted small">還沒有用代號＋股數記錄的帳戶。</td></tr></tbody>';
     }
     var hn = ['匯率 1 TWD ≈ ¥' + D.twd_jpy.toFixed(2) + '。資料每 7 天更新一次。'];
     if (D.unpriced.length) hn.push('這些投資帳戶沒有代號，不算配息，增值只在你填了假設年增率時才算：' + D.unpriced.map(function (u) { return u.name; }).join('、') + '。');
@@ -228,6 +237,7 @@ page_header('現金流｜資產管理'); ?>
     } else { $('c-loan-card').hidden = true; }
 
     if (D.warnings.length) { $('c-warn-card').hidden = false; $('c-warn').innerHTML = D.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join(''); }
+    }
 
     // ---- 控制 ----
     $('c-horizon').addEventListener('click', function (e) {
@@ -241,7 +251,14 @@ page_header('現金流｜資產管理'); ?>
       try { localStorage.setItem('cf-rate', this.value); } catch (e) {}
       render();
     });
-    render();
+    $('c-cur').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      showCur = b.dataset.c === 'TWD' && D.twd_jpy > 0 ? 'TWD' : 'JPY';
+      try { localStorage.setItem('cf-cur', showCur); } catch (er) {}
+      syncCur(); render(); renderLists();
+    });
+    function syncCur() { $('c-cur').querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x.dataset.c === showCur); }); }
+    syncCur(); render(); renderLists();
   })();
   </script>
 <?php page_footer();
