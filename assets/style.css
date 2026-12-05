@@ -387,3 +387,5 @@ a { color: var(--accent); }
 
 /* 總覽：保費 */
 #prem-card .hero-sub { margin-bottom: 14px; }
+.prem-pol { margin-top: 6px; }
+#o-prem > li { padding-bottom: 6px; }

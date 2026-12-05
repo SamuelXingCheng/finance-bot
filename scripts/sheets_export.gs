@@ -55,7 +55,7 @@ function doGet(e) {
                 rows: rows,
                 item_fields: ['txid', 'name', 'subcategory', 'paid', 'discount', 'list', 'tax', 'jp'],
                 items: items_(),
-                fixed_fields: ['item', 'flow', 'category', 'subcategory', 'frequency', 'amount', 'currency'],
+                fixed_fields: ['item', 'flow', 'category', 'subcategory', 'frequency', 'amount', 'currency', 'vendor', 'code'],
                 fixed: fixed_(),
                 rates: rates_() });
 }
@@ -69,12 +69,14 @@ function fixed_() {
   var c = { item: head.indexOf('項目'), flow: head.indexOf('收支'), cat: head.indexOf('分類'), sub: head.indexOf('子分類'),
             freq: head.indexOf('頻率'), amt: head.indexOf('帳單金額'), cur: head.indexOf('幣別') };
   for (var k in c) if (c[k] < 0) return [];
+  var vi = head.indexOf('供應商／方案'), ci = head.indexOf('契約末四碼');   // 選用
   var out = [];
   v.forEach(function (r) {
     if (!r[c.item]) return;
     var a = Number(String(r[c.amt]).replace(/,/g, ''));
     if (!isFinite(a)) return;
-    out.push([String(r[c.item]), String(r[c.flow]), String(r[c.cat]), String(r[c.sub]), String(r[c.freq]), a, String(r[c.cur])]);
+    out.push([String(r[c.item]), String(r[c.flow]), String(r[c.cat]), String(r[c.sub]), String(r[c.freq]), a, String(r[c.cur]),
+              vi >= 0 ? String(r[vi]).trim() : '', ci >= 0 ? String(r[ci]).trim() : '']);
   });
   return out;
 }

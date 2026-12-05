@@ -268,16 +268,22 @@ if (!$payload): ?>
         $('o-prem-sum').innerHTML = ''; $('o-prem').innerHTML = '<li class="muted small">還沒有保費資料。在記帳表「固定收支」新增子分類是「壽險」、頻率是「每年」或「每月」的列就會出現；如果已經有，請重貼並部署新版 Apps Script（scripts/sheets_export.gs）。</li>';
         $('o-prem-note').textContent = ''; return;
       }
-      $('o-prem-sum').innerHTML = '<div><span class="muted">全家每月</span><strong>' + yen(P.monthly_jpy) + '</strong></div><div><span class="muted">全家每年</span><strong>' + yen(P.annual_jpy) + '</strong></div><div><span class="muted">人數</span><strong>' + P.people.length + ' 人</strong></div>';
+      $('o-prem-sum').innerHTML = '<div><span class="muted">全家每月</span><strong>' + yen(P.monthly_jpy) + '</strong></div><div><span class="muted">全家每年</span><strong>' + yen(P.annual_jpy) + '</strong></div><div><span class="muted">保單</span><strong>' + P.n_policies + ' 張（繳費中 ' + P.n_paying + '）</strong></div>';
       var mx = Math.max.apply(null, P.people.map(function (p) { return p.annual_jpy; })) || 1;
       $('o-prem').innerHTML = P.people.slice().sort(function (a, b) { return b.annual_jpy - a.annual_jpy; }).map(function (p) {
-        return '<li><div class="rank-row"><span class="rank-name">' + esc(p.name.replace(/^保費[（(]?/, '').replace(/[）)]$/, '') || p.name) + '</span><span class="muted small">每年 ' + Math.round(p.annual).toLocaleString('ja-JP') + ' ' + esc(p.cur) + '・每月約 ' + yen(p.monthly_jpy) + '</span><strong>' + yen(p.annual_jpy) + '</strong></div>' +
-          '<div class="rank-bar"><span style="width:' + (p.annual_jpy / mx * 100).toFixed(1) + '%"></span></div></li>';
+        var pols = p.policies.slice().sort(function (a, b) { return b.annual - a.annual; }).map(function (x) {
+          var label = esc((x.vendor ? x.vendor + ' ' : '') + (x.name || ''));
+          return '<li><span class="ti-name">' + label + (x.code ? '<span class="muted small ti-sub">' + esc(x.code) + '</span>' : '') + '</span><span class="ti-amt">' +
+            (x.paid_up ? '<span class="tag">已繳清</span>' : Math.round(x.annual).toLocaleString('ja-JP') + ' ' + esc(x.cur)) + '</span></li>';
+        }).join('');
+        return '<li><div class="rank-row"><span class="rank-name"><strong>' + esc(p.name) + '</strong></span><span class="muted small">每年 ' + Math.round(p.annual).toLocaleString('ja-JP') + ' ' + esc(p.cur) + '・每月約 ' + yen(p.monthly_jpy) + '</span><strong>' + yen(p.annual_jpy) + '</strong></div>' +
+          '<div class="rank-bar"><span style="width:' + (p.annual_jpy / mx * 100).toFixed(1) + '%"></span></div>' +
+          (p.policies.length && p.policies[0].name ? '<ul class="tx-items prem-pol">' + pols + '</ul>' : '') + '</li>';
       }).join('');
       var note = '換算成日圓用 ' + esc(P.rate_month || '') + ' 的匯率。';
       if (P.missing.length) note += ' 找不到 ' + P.missing.map(esc).join('、') + ' 的匯率，那幾列沒有計入。';
       if (P.logged_monthly_jpy !== null) note += ' 交易表裡已記錄的壽險扣款，完整月份平均每月 ' + yen(P.logged_monthly_jpy) + '，是同一筆保費的部分扣款紀錄，和這裡是兩個來源，不要相加（每月統計仍照實際扣款算，不受這張卡影響）。';
-      note += ' 問 AI 時，家人的姓名不會送出去，AI 只看到「成員 1、2…」。';
+      note += ' 問 AI 時，家人的姓名不會送出去（AI 只看到「成員 1、2…」），但保險公司和保單名稱會送出，AI 才能回答每張保單的問題。';
       $('o-prem-note').innerHTML = note;
     }
     renderPremiums();
