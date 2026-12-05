@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>資產管理</title>
+    <link rel="icon" type="image/x-icon" href="assets/favicon.ico" />
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+    <link rel="manifest" href="assets/site.webmanifest" />
+    <link rel="stylesheet" href="assets/style.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <script>
+      // API 位置：index.html 和 api.php 放在同一個資料夾時不用改
+      window.API_BASE_URL = 'api.php';
+    </script>
+    <!-- 第三方套件放在 assets/vendor，不依賴外部 CDN -->
+    <script src="assets/vendor/vue.global.prod.js"></script>
+    <script src="assets/vendor/chart.umd.min.js"></script>
+    <script src="assets/vendor/chartjs-plugin-datalabels.min.js"></script>
+    <script src="assets/app.js"></script>
+  </body>
+</html>

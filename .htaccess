@@ -1,0 +1,7 @@
+# 禁止從網址讀取設定檔與後端程式（Apache 主機適用）
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+<FilesMatch "\.(sql|md|example)$">
+    Require all denied
+</FilesMatch>

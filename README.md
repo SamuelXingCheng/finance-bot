@@ -14,7 +14,7 @@
 | `src/AssetService.php` | 帳戶、快照、淨值計算 |
 | `src/ExchangeRateService.php` | 匯率（法幣 open.er-api.com、加密貨幣 CoinGecko，含快取與備用匯率） |
 | `src/GeminiService.php` | AI 資產健檢（選用） |
-| `front-vue/` | Vue 3 + Vite 前端 |
+| `index.html`、`assets/` | 前端（Vue 3 與 Chart.js 已放在 `assets/vendor`，不需打包） |
 | `scripts/` | 命令列工具（產生密碼雜湊、搬移舊加密貨幣資料） |
 | `sql/` | 資料庫調整 |
 
@@ -26,16 +26,16 @@
 4. 執行一次 `sql/2026-12_personal_use.sql`。
 5. 舊的加密貨幣交易要併進一般帳戶：先跑 `php scripts/migrate_crypto_to_accounts.php` 看結果，沒問題再加 `--apply`。
 
-## 前端
+## 部署
+
+不需要 Node.js，也不需要打包。把整個倉庫（`.git` 除外）用 SFTP 或 rsync 傳到主機的網站資料夾即可，例如：
 
 ```bash
-cd front-vue
-npm install
-npm run dev      # 開發
-npm run build    # 產出 dist/
+rsync -av --exclude .git --exclude .env ./ user@主機:/網站資料夾/
 ```
 
-API 位址由 `VITE_API_BASE_URL` 指定（預設 `https://finbot.tw/api.php`）。前端和 API 不同網域時，要在 `.env` 設 `APP_ORIGIN`。
+`index.html` 和 `api.php` 要在同一個資料夾。`.env` 只放在主機上，不要覆蓋。
+Apache 主機會依 `.htaccess` 擋掉 `.env`、`src/`、`scripts/`、`sql/` 的網址存取；Nginx 主機請自行設定同樣的規則。
 
 ## 主幣別
 

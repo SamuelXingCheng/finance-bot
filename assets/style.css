@@ -1,0 +1,366 @@
+/* web/style.css */
+/* =========================================
+   ★★★ 核心修復：全域 Box-Sizing ★★★
+   將此設定移至全域樣式表，確保所有子元件都能吃到設定
+   解決「padding 把版面撐大導致右邊被切掉」的問題
+   ========================================= */
+   *, *::before, *::after {
+    box-sizing: border-box;
+  }
+  
+  :root {
+    /* --- 文青米色系色票 (Muji / Cafe Style) --- */
+    --bg-body: #f9f7f2;       /* 溫暖的米白色背景 */
+    --bg-card: #ffffff;       /* 純白卡片背景 */
+    --bg-nav: #ffffff;        /* 導航列背景 */
+    
+    --text-primary: #5d5d5d;  /* 柔和的深灰色 (取代純黑) */
+    --text-secondary: #8c8c8c;/* 淺灰色 */
+    --text-accent: #a98467;   /* 暖棕色 (強調色) */
+    
+    --color-primary: #d4a373; /* 經典大地色/奶茶色 (按鈕、重點) */
+    --color-success: #ccd5ae; /* 抹茶綠 (成功/收入) */
+    --color-danger: #e5989b;  /* 乾燥玫瑰粉 (錯誤/支出) */
+    
+    --shadow-soft: 0 4px 20px rgba(212, 163, 115, 0.15); /* 暖色調陰影 */
+    --border-radius: 16px;    /* 圓潤的邊角 */
+    
+    /* 字體優化 */
+    font-family: "Helvetica Neue", Helvetica, "PingFang TC", "Microsoft JhengHei", Arial, sans-serif;
+    line-height: 1.6;
+    font-weight: 400;
+    color: var(--text-primary);
+  }
+  
+  body {
+    margin: 0;
+    min-width: 320px;
+    min-height: 100vh;
+    background-color: var(--bg-body);
+    transition: background-color 0.3s;
+  }
+  
+  /* 讓連結和按鈕有質感 */
+  a {
+    font-weight: 500;
+    color: var(--color-primary);
+    text-decoration: none;
+    transition: opacity 0.2s;
+  }
+  a:hover {
+    opacity: 0.8;
+  }
+  
+  /* 滾動條美化 */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--bg-body); 
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #e0e0e0; 
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #d4a373; 
+  }
+  
+  /* 響應式容器 */
+  #app {
+    width: 100%;
+    margin: 0 auto;
+  }
+
+/* =========================================
+   ★★★ 全域設定 (無 Scoped) ★★★
+   ========================================= */
+* {
+  box-sizing: border-box;
+}
+
+:root {
+  --bg-nav: #ffffff;
+  --text-primary: #5A483C;
+  --text-secondary: #999999;
+  --text-accent: #d4a373;
+  --bg-main: #f9f7f2;
+}
+
+/* 🌟 強制解除父層 overflow 限制，讓 sticky 生效 */
+.app-layout, 
+.main-content {
+  overflow: visible !important;
+  height: auto !important;
+}
+
+body {
+  overflow-y: auto;
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background-color: var(--bg-main);
+}
+
+
+/* =========================================
+   ★★★ 組件樣式 (有 Scoped) ★★★
+   ========================================= */
+
+.onboarding-container {
+  min-height: 100vh;
+  /* 支援手機瀏覽器動態高度 */
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+}
+
+/* --- 導覽列 (Navbar) --- */
+.navbar { 
+  background-color: var(--bg-nav); 
+  box-shadow: 0 2px 10px rgba(0,0,0,0.03); 
+  position: sticky; 
+  top: 0; 
+  z-index: 100; /* 層級設定正確 */
+  height: 60px; 
+  display: flex; 
+  align-items: center; 
+  width: 100%; 
+}
+
+.nav-container { 
+  width: 100%; 
+  max-width: 800px; 
+  margin: 0 auto; 
+  padding: 0 16px; 
+  display: flex; 
+  justify-content: space-between; 
+  align-items: center; 
+}
+
+.nav-brand { 
+  display: flex; 
+  align-items: center; 
+  gap: 6px; 
+  font-size: 1.2rem; 
+  font-weight: 700; 
+  color: var(--text-primary);
+  flex-shrink: 0; 
+}
+
+.nav-item { 
+  background: transparent; 
+  border: none; 
+  padding: 6px 12px; 
+  border-radius: 20px; 
+  color: var(--text-secondary); 
+  font-size: 0.85rem; 
+  font-weight: 500; 
+  cursor: pointer; 
+  transition: all 0.3s ease; 
+}
+
+.nav-item.active { 
+  background-color: #ffffff; 
+  color: var(--text-accent); 
+  box-shadow: 0 2px 8px rgba(0,0,0,0.05); 
+  font-weight: 600; 
+}
+
+.nav-user { 
+  display: flex; 
+  align-items: center; 
+  flex-shrink: 0; 
+}
+
+/* --- Main Content --- */
+.main-content { 
+  flex: 1; 
+  width: 100%; 
+  max-width: 800px; 
+  margin: 0 auto; 
+  padding: 20px 16px; 
+}
+
+/* 手機版優化 */
+@media (max-width: 480px) {
+  .nav-container { padding: 0 8px; }
+  .nav-brand { font-size: 1rem; gap: 4px; }
+  .nav-item { padding: 5px 8px; font-size: 0.8rem; }
+  .main-content { padding: 16px 12px; }
+}
+
+
+.login-card { background: #fff; border-radius: 20px; padding: 40px 24px; width: 100%; max-width: 340px; border: 1px solid #f0ebe5; box-shadow: var(--shadow-soft); text-align: center; }
+h1 { font-size: 1.4rem; color: var(--text-primary); margin: 0 0 6px; }
+.subtitle { color: var(--text-secondary); font-size: 0.9rem; margin: 0 0 24px; }
+.input-std { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 1rem; height: 44px; background: #f9f9f9; outline: none; }
+.input-std:focus { border-color: #d4a373; background: #fff; }
+.save-btn { width: 100%; padding: 12px; background: #d4a373; color: #fff; border: none; border-radius: 10px; font-size: 1rem; font-weight: bold; cursor: pointer; margin-top: 16px; }
+.save-btn:disabled { background: #e0d0c0; cursor: wait; }
+.error { color: #d67a7a; font-size: 0.85rem; margin: 8px 0 0; }
+
+
+/* 共用樣式 */
+.accounts-container { 
+  max-width: 100%; 
+  padding-bottom: 40px;
+  overflow: visible; /* 配合 sticky */
+}
+
+/* 🌟 標題列 Sticky 設定 */
+.page-header {
+  position: sticky;
+  top: 60px; /* 緊貼在 Navbar (60px) 下方 */
+  z-index: 10;
+  background-color: #f9f7f2;
+  
+  /* 修正左右邊距與陰影 */
+  margin: -20px -16px 20px -16px;
+  padding: 16px 20px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.03);
+  border-bottom: 1px solid rgba(0,0,0,0.03);
+
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.title-group h2 { font-size: 1.2rem; color: var(--text-primary); margin: 0; }
+.subtitle { font-size: 0.85rem; color: var(--text-secondary); margin: 4px 0 0 0; }
+
+.add-btn { 
+  background-color: var(--color-primary); 
+  color: white; 
+  border: none; 
+  padding: 8px 16px; 
+  border-radius: 20px; 
+  font-size: 0.9rem; 
+  cursor: pointer; 
+  transition: transform 0.1s; 
+}
+.add-btn:active { transform: scale(0.95); }
+
+/* 空白狀態 */
+.empty-state-container { display: flex; justify-content: center; padding: 20px; margin-top: 20px; animation: fadeIn 0.5s ease; }
+.empty-content { background: #fff; border-radius: 20px; padding: 40px 24px; text-align: center; box-shadow: var(--shadow-soft, 0 4px 12px rgba(0,0,0,0.05)); max-width: 340px; width: 100%; border: 1px solid #f0ebe5; }
+.illustration { font-size: 4rem; margin-bottom: 16px; animation: float 3s ease-in-out infinite; }
+.description { color: #666; font-size: 0.95rem; line-height: 1.6; margin-bottom: 24px; }
+.benefit-list { text-align: left; list-style: none; padding: 0; margin: 0 0 30px 20px; font-size: 0.9rem; color: #555; }
+.benefit-list li { margin-bottom: 8px; }
+.btn-primary-large { background: linear-gradient(135deg, #d4a373 0%, #b08d65 100%); color: white; border: none; padding: 14px 28px; border-radius: 50px; font-size: 1rem; font-weight: bold; box-shadow: 0 4px 15px rgba(212, 163, 115, 0.4); cursor: pointer; width: 100%; transition: transform 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.btn-primary-large:active { transform: scale(0.96); }
+
+/* AI 區塊 */
+.ai-section { background: #fdfcf8; border: 1px dashed #d4a373; border-radius: 12px; padding: 15px; }
+.ai-header { font-weight: bold; color: #8c7b75; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+.ai-label { background: #8c7b75; color: white; font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; }
+.ai-content { white-space: pre-wrap; font-size: 0.9rem; color: #555; line-height: 1.5; }
+.ai-btn { width: 100%; padding: 8px; border: 1px solid #d4a373; color: #d4a373; background: white; border-radius: 8px; cursor: pointer; font-weight: bold; }
+.ai-loading { text-align: center; color: #999; font-size: 0.85rem; }
+
+/* 圖表 */
+.charts-wrapper { display: grid; grid-template-columns: 1fr; gap: 16px; }
+@media (min-width: 600px) { .charts-wrapper { grid-template-columns: 1fr 1fr; } }
+.chart-card { background: white; padding: 16px; border-radius: 16px; border: 1px solid #f0ebe5; box-shadow: var(--shadow-soft); display: flex; flex-direction: column; align-items: center; min-width: 0;}
+.chart-card h3 { font-size: 0.95rem; color: #8c7b75; margin: 0 0 12px 0; align-self: flex-start; }
+.chart-box { width: 100%; height: 220px; position: relative; display: flex; justify-content: center; }
+.chart-meta { margin-top: 10px; font-size: 0.8rem; color: #666; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.dot.cash { background: #A8DADC; } .dot.invest { background: #457B9D; }
+.dot.tw-stock { background: #E9C46A; } .dot.us-stock { background: #264653; }
+.dot.stock { background: #F4A261; } .dot.bond { background: #2A9D8F; }
+.chart-hint-sm { font-size: 0.75rem; color: #aaa; text-align: center; margin-top: 8px; }
+.filter-btn-sm { background: transparent; border: 1px solid #d4a373; color: #d4a373; border-radius: 12px; padding: 2px 8px; font-size: 0.75rem; cursor: pointer; margin-left: 4px; transition: all 0.2s; }
+.filter-btn-sm:hover, .filter-btn-sm.active { background: #d4a373; color: white; }
+.ml-2 { margin-left: 8px; }
+.wide-card { grid-column: 1 / -1; display: block; }
+.chart-header-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; margin-bottom: 15px; }
+.chart-header-row h3 { margin: 0; white-space: nowrap; }
+.date-controls { display: flex; align-items: center; gap: 8px; background: #f7f5f0; padding: 6px 12px; border-radius: 20px; }
+.date-input { border: none; background: transparent; color: #666; font-size: 0.85rem; outline: none; max-width: 110px; }
+.separator { color: #aaa; }
+.filter-btn { background-color: #d4a373; color: white; border: none; padding: 4px 12px; border-radius: 12px; font-size: 0.8rem; cursor: pointer; transition: background 0.2s; }
+.filter-btn:hover { background-color: #c19263; }
+.chart-box-lg { width: 100%; height: 250px; position: relative; }
+
+/* 列表區 */
+.list-header { font-size: 0.9rem; font-weight: bold; color: #8c7b75; margin-bottom: 10px; margin-top: 10px; } 
+.account-groups { display: flex; flex-direction: column; gap: 0px; margin-top: 10px; } 
+.group-title { font-size: 1rem; font-weight: 700; color: var(--text-accent); margin: 20px 0 10px 0; padding-bottom: 5px; border-bottom: 2px solid #f0ebe5; }
+.account-list { display: flex; flex-direction: column; gap: 12px; }
+.account-card { background: var(--bg-card); padding: 16px; border-radius: 12px; box-shadow: var(--shadow-soft); display: flex; justify-content: space-between; align-items: center; border: 1px solid #f0ebe5; }
+.acc-name { font-weight: 600; font-size: 1rem; color: var(--text-primary); }
+.acc-meta { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.currency { font-size: 0.75rem; color: var(--text-secondary); }
+.badge { font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; }
+.badge-asset { background: #e9edc9; color: #556b2f; }
+.badge-debt { background: #ffe5d9; color: #c44536; }
+.card-right { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.acc-balance { font-size: 1rem; font-weight: 700; letter-spacing: 0.5px; }
+.text-asset { color: var(--text-primary); } .text-debt { color: var(--color-danger); }
+
+/* 按鈕樣式 */
+.pill-btn { background-color: var(--color-primary); color: white; border: none; padding: 4px 10px; border-radius: 12px; font-size: 0.8rem; cursor: pointer; transition: background-color 0.2s; font-weight: 500; white-space: nowrap; }
+.pill-btn:hover { background-color: #c19263; }
+.action-buttons { display: flex; gap: 8px; margin-top: 6px; align-items: center; }
+.text-btn { background: transparent; border: none; cursor: pointer; font-size: 0.85rem; padding: 2px 4px; transition: opacity 0.2s; text-decoration: underline; }
+.text-btn:hover { opacity: 0.7; }
+.delete { color: #e5989b; } .edit { color: #a98467; }
+.text-btn.view-history { color: var(--text-secondary); text-decoration: underline; background: none; border: none; padding: 2px 4px; cursor: pointer; font-size: 0.85rem; }
+.text-btn.view-history:hover { color: var(--color-primary); opacity: 1; }
+
+/* Modal 與其餘樣式 */
+.modal-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.5); z-index: 1000; display: flex; justify-content: center; align-items: center; padding: 20px; }
+.modal-content { background: white; width: 100%; max-width: 400px; border-radius: 16px; padding: 24px; box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1); animation: slideUp 0.3s ease-out; box-sizing: border-box; }
+.modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+.modal-header h3 { margin: 0; color: #8c7b75; font-size: 1.1rem; }
+.close-btn { background: transparent; border: none; font-size: 1.5rem; color: #aaa; cursor: pointer; }
+.form-group { margin-bottom: 16px; }
+.form-group label { display: block; font-size: 0.85rem; color: #666; margin-bottom: 6px; }
+.form-row { display: flex; gap: 12px; } .half { flex: 1; }
+.input-std { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 1rem; color: #333; outline: none; background: #f9f9f9; box-sizing: border-box; line-height: 1.5; height: 44px; }
+select.input-std { appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%23007CB2%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.2-5.5-12.8z%22%2F%3E%3C%2Fsvg%3E"); background-repeat: no-repeat; background-position: right .7em top 50%; background-size: .65em auto; }
+.input-std:focus { border-color: #d4a373; background: white; }
+.input-std:disabled { background: #eee; color: #999; cursor: not-allowed; }
+.custom-currency-wrapper { display: flex; align-items: center; gap: 8px; width: 100%; }
+.back-btn { border: none; background: #eee; border-radius: 8px; width: 44px; height: 44px; cursor: pointer; color: #666; font-size: 1.2rem; display: flex; align-items: center; justify-content: center; }
+.save-btn { width: 100%; padding: 12px; background: #d4a373; color: white; border: none; border-radius: 10px; font-size: 1rem; font-weight: bold; cursor: pointer; margin-top: 10px; }
+.save-btn:disabled { background: #e0d0c0; cursor: wait; }
+.hint { font-size: 0.75rem; color: #d67a7a; margin-top: 4px; }
+@keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* 歷史 Modal */
+.modal-backdrop { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0, 0, 0, 0.6); display: flex; justify-content: center; align-items: center; z-index: 2000; }
+.modal-content.history-modal { background: white; padding: 20px; border-radius: 12px; width: 90%; max-width: 450px; box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3); }
+.list-group { list-style: none; padding: 0; max-height: 300px; overflow-y: auto; }
+.list-group-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px dashed #f0f0f0; font-size: 0.95rem; }
+.list-group-item:last-child { border-bottom: none; }
+.list-left { display: flex; flex-direction: column; min-width: 50%; }
+.list-group-item .date { font-weight: bold; color: #8c7b75; margin-bottom: 4px; }
+.list-group-item .balance { font-weight: 600; color: var(--text-primary); }
+.list-actions-sm { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+.text-btn.edit-sm, .text-btn.delete-sm { font-size: 0.8rem; padding: 2px 4px; text-decoration: underline; font-weight: 500; background: none; border: none; cursor: pointer; transition: color 0.2s; }
+.text-btn.edit-sm { color: #a98467; } .text-btn.delete-sm { color: #e5989b; }
+
+@media (max-width: 480px) {
+    .chart-header-row { flex-direction: column; align-items: flex-start; gap: 10px; }
+    .date-controls { width: 100%; justify-content: space-between; }
+}
+
+
+/* 強制解除父層的 overflow 限制，讓 sticky 生效 */
+.app-layout, 
+.main-content {
+  overflow: visible !important;
+  height: auto !important;
+}
+
+body {
+  overflow-y: auto;
+}
