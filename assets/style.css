@@ -274,3 +274,49 @@ a { color: var(--accent); }
 .rank-click li[data-name]:hover { background: var(--surface-2); }
 .disc-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .disc-list li { display: flex; gap: 10px; font-size: 0.85rem; }
+
+/* 消費頁：月底預測、日常開關 */
+.forecast { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 0.9rem; line-height: 1.6; }
+.forecast strong { font-variant-numeric: tabular-nums; }
+.toggle { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font-size: 0.9rem; color: var(--text); cursor: pointer; flex-wrap: wrap; }
+.toggle input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+
+/* 日曆熱力圖 */
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.cal-h { text-align: center; font-size: 0.72rem; color: var(--text-secondary); padding-bottom: 2px; }
+.cal-d { aspect-ratio: 1 / 1; border-radius: 6px; background: var(--surface-2); display: flex; flex-direction: column; justify-content: space-between; padding: 3px 4px; font-size: 0.68rem; color: var(--text-secondary); min-width: 0; overflow: hidden; }
+.cal-d.has { color: #e6eefb; }
+.cal-d.dark-ink { color: #0d1a2b; }
+.cal-d.future { opacity: 0.35; }
+.cal-d em { font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; font-size: 0.66rem; white-space: nowrap; }
+.cal-scale { display: flex; align-items: center; gap: 3px; margin-top: 8px; flex-wrap: wrap; }
+.cal-sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.sub-head { margin: 18px 0 10px; font-size: 0.92rem; }
+
+/* 常去店家（依次數） */
+.store-n { min-width: 48px !important; }
+.store-v { min-width: 0; text-align: right; }
+
+/* 價格追蹤 */
+.price-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.price-list li { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.price-list li:last-child { border-bottom: none; }
+.price-hist { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.ph { font-size: 0.72rem; padding: 1px 6px; border-radius: 5px; background: var(--surface-2); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.ph.lo { color: var(--up); border: 1px solid color-mix(in srgb, var(--up) 50%, transparent); }
+.tag-warn { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
+
+/* 育兒每月 */
+.kid-months { display: flex; gap: 6px; align-items: flex-end; margin-bottom: 14px; overflow-x: auto; }
+.km { flex: 1; min-width: 44px; text-align: center; }
+.km-bar { height: 70px; display: flex; align-items: flex-end; justify-content: center; }
+.km-bar span { display: block; width: 60%; max-width: 28px; min-height: 2px; border-radius: 4px 4px 0 0; background: color-mix(in srgb, #8f8a82 45%, transparent); }
+.km.on .km-bar span { background: #8f8a82; }
+.km-v { font-size: 0.72rem; font-variant-numeric: tabular-nums; }
+
+/* 旅行 */
+.trip { padding: 10px 0; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.trip:first-child { padding-top: 0; }
+.trip:last-of-type { border-bottom: none; }
+.trip-stack { height: 10px; }
+.trip-loose { margin-top: 10px; line-height: 1.6; }
