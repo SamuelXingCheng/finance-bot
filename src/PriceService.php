@@ -25,15 +25,15 @@ class PriceService {
     }
 
     /**
-     * 取得多檔股價。$items: [[symbol, currency], ...]
+     * 取得多檔股價。$items: [[symbol, currency], ...]；$force=true 時不管快取，一律重抓（排程用）
      * 回傳 "SYMBOL|CUR" => ['price' => float, 'currency' => string, 'updated_at' => string, 'resolved' => string]
      */
-    public function getPrices(array $items): array {
+    public function getPrices(array $items, bool $force = false): array {
         $pdo = $this->db();
         $want = [];
         foreach ($items as [$sym, $cur]) {
             $key = strtoupper(trim($sym)) . '|' . strtoupper($cur);
-            if ($sym === '' || isset(self::$memo[$key])) continue;
+            if ($sym === '' || (!$force && isset(self::$memo[$key]))) continue;
             $want[$key] = self::candidates($sym, strtoupper($cur));
         }
         if ($want && $pdo) {
@@ -51,9 +51,9 @@ class PriceService {
                     // 最近一次嘗試是失敗的（嘗試時間比成功時間新），30 分鐘內不再試
                     if ($r['tried_age'] !== null && $r['tried_age'] < self::RETRY_AFTER && ($r['age'] === null || $r['tried_age'] < $r['age'])) $recentlyTried = true;
                 }
-                if ($fresh) { self::$memo[$key] = $fresh; continue; }
+                if ($fresh && !$force) { self::$memo[$key] = $fresh; continue; }
                 if ($stale) self::$memo[$key] = $stale;
-                if (!$recentlyTried) $toFetch[$key] = $stale ? [$stale['resolved']] : $cands;
+                if (!$recentlyTried || $force) $toFetch[$key] = $stale ? [$stale['resolved']] : $cands;
             }
             if ($toFetch) $this->fetchAndStore($toFetch);
         }
