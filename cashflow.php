@@ -26,7 +26,7 @@ page_header('現金流｜資產管理'); ?>
       <div class="muted small" id="c-speed"></div>
       <div class="hero-sub cf-sub">
         <div><span class="muted">每月收入</span><strong id="c-in">—</strong></div>
-        <div><span class="muted">每月支出</span><strong id="c-out">—</strong></div>
+        <div><span class="muted">每月支出（含一次性預留）</span><strong id="c-out">—</strong></div>
         <div><span class="muted">預估增值／月</span><strong id="c-growth">—</strong></div>
       </div>
     </section>
@@ -58,6 +58,16 @@ page_header('現金流｜資產管理'); ?>
     <section class="card">
       <div class="card-head"><h3>支出</h3><span class="muted small" id="c-spend-note"></span></div>
       <ul class="cf-list" id="c-spend"></ul>
+    </section>
+
+    <section class="card" id="c-one-card">
+      <div class="card-head"><h3>一次性大額支出</h3><span class="muted small" id="c-one-note"></span></div>
+      <label class="cf-reserve">每月預留（<span id="c-one-cur">日圓</span>）
+        <input class="input" type="number" step="1000" min="0" id="c-one-in" inputmode="numeric">
+        <button type="button" class="btn btn-ghost btn-sm" id="c-one-reset">用實際平均</button>
+      </label>
+      <p class="muted small" id="c-one-help"></p>
+      <details class="cf-details"><summary id="c-one-sum">明細</summary><ul class="cf-list" id="c-one-list"></ul></details>
     </section>
 
     <section class="card">
@@ -97,6 +107,8 @@ page_header('現金流｜資產管理'); ?>
 
     var divMonthly = D.holdings.reduce(function (s, h) { return s + (h.div_annual_jpy || 0) / 12; }, 0);
     var living = D.spend.living_jpy || 0, prem = D.spend.premium_jpy || 0;
+    var oneAvg = D.spend.oneoff_avg_jpy || 0, reserve = oneAvg;   // 一次性大額支出每月預留（日圓）
+    try { var rs = localStorage.getItem('cf-oneoff'); if (rs !== null && rs !== '' && !isNaN(+rs)) reserve = Math.max(0, +rs); } catch (e) {}
     var sheetLoans = D.sheet_loans.reduce(function (s, l) { return s + l.monthly_jpy; }, 0);
     var custom = null, horizon = 36;
     try { var saved = localStorage.getItem('cf-rate'); if (saved !== null && saved !== '') { custom = +saved; $('c-rate').value = saved; } } catch (e) {}
@@ -119,11 +131,11 @@ page_header('現金流｜資產管理'); ?>
           var it = l.bal * l.r, pay = l.pay === null ? it : Math.min(l.pay, l.bal + it);
           interest += it; cash += pay; l.bal -= (pay - it);
         });
-        var flow = inc - living - prem - interest - sheetLoans, growth = 0;
+        var flow = inc - living - prem - reserve - interest - sheetLoans, growth = 0;
         hv.forEach(function (h) { var g = h.v * (Math.pow(1 + h.g, 1 / 12) - 1); h.v += g; growth += g; });
         a += flow; b += flow + growth;
         out.labels.push(ym(m)); out.a.push(a); out.b.push(b);
-        out.months.push({ m: m, inc: inc, flow: flow, growth: growth, cash: inc - living - prem - cash - sheetLoans });
+        out.months.push({ m: m, inc: inc, flow: flow, growth: growth, cash: inc - living - prem - reserve - cash - sheetLoans });
       }
       return out;
     }
@@ -133,8 +145,7 @@ page_header('現金流｜資產管理'); ?>
     D.incomes.forEach(function (i) { if (i.active) incNow += i.monthly_jpy; });
     var interestNow = D.loans.reduce(function (s, l) { return s + (l.interest_jpy || 0); }, 0);
     var principalNow = D.loans.reduce(function (s, l) { return s + (l.has_terms && !l.interest_only ? Math.max(0, l.payment_jpy - l.interest_jpy) : 0); }, 0);
-    var outNow = living + prem + interestNow + sheetLoans;
-    var flowNow = incNow - outNow;
+    var outNow, flowNow;
 
     var css = getComputedStyle(document.documentElement);
     var v = function (n) { return css.getPropertyValue(n).trim(); };
@@ -154,6 +165,8 @@ page_header('現金流｜資產管理'); ?>
     });
 
     function render() {
+      outNow = living + prem + reserve + interestNow + sheetLoans;
+      flowNow = incNow - outNow;
       var p = project(horizon), last = p.months.length - 1;
       var growthNow = p.months.length ? p.months[0].growth : 0;
       $('c-flow').textContent = signed(flowNow);
@@ -183,6 +196,16 @@ page_header('現金流｜資產管理'); ?>
     }
 
     function renderLists() {
+    // ---- 一次性大額支出 ----
+    var ol = D.spend.oneoff_list;
+    $('c-one-cur').textContent = showCur === 'TWD' ? '台幣' : '日圓';
+    $('c-one-in').value = Math.round(conv(reserve));
+    $('c-one-note').textContent = '最近 ' + D.spend.months.length + ' 個月實際平均每月 ' + yen(oneAvg);
+    $('c-one-help').textContent = '短期的高消費（旅行、返台機票、事件型專案、單筆大額）不放進日常支出，免得把每月的支出推高；但它們是真的會花掉的錢，所以另外預留。填 0 代表不預留，看純日常的現金流。長期專案（例如育兒）仍算日常。';
+    $('c-one-sum').textContent = ol.length ? '明細（' + D.spend.oneoff_n + ' 筆' + (D.spend.oneoff_n > ol.length ? '，列最大的 ' + ol.length + ' 筆' : '') + '）' : '最近沒有一次性大額支出';
+    $('c-one-list').innerHTML = ol.map(function (o) {
+      return '<li class="cf-row"><div class="cf-name">' + esc(o.store || '—') + '<div class="muted small">' + esc(o.date) + '・' + esc(o.reason) + '</div></div><strong>' + yen(o.amount_jpy) + '</strong></li>';
+    }).join('');
     // ---- 收入清單 ----
     var incHtml = D.incomes.map(function (i) {
       var when = i.start && !i.active ? ym(i.start) + ' 起' : (i.end ? '到 ' + ym(i.end) : '');
@@ -200,8 +223,9 @@ page_header('現金流｜資產管理'); ?>
     // ---- 支出清單 ----
     var sp = [];
     var ms = D.spend.months.map(ym).join('、');
-    sp.push('<li class="cf-row"><div class="cf-name">生活支出<div class="muted small">記帳表 ' + esc(ms || '—') + ' 平均（不含保費）</div></div><strong>' + (D.spend.living_jpy === null ? '—' : yen(living)) + '</strong></li>');
+    sp.push('<li class="cf-row"><div class="cf-name">生活支出<div class="muted small">記帳表 ' + esc(ms || '—') + ' 平均（不含保費和一次性大額支出）</div></div><strong>' + (D.spend.living_jpy === null ? '—' : yen(living)) + '</strong></li>');
     sp.push('<li class="cf-row"><div class="cf-name">保費<div class="muted small">' + (D.spend.premium_from_sheet ? '固定收支表年保費 ÷ 12' : '交易表壽險扣款平均') + '</div></div><strong>' + yen(prem) + '</strong></li>');
+    sp.push('<li class="cf-row"><div class="cf-name">一次性大額支出預留<div class="muted small">' + (Math.round(reserve) === Math.round(oneAvg) ? '最近 ' + D.spend.months.length + ' 個月的實際平均，' : '你設定的金額，') + '旅行、機票、單筆 ' + yen(D.spend.big_tx) + ' 以上，明細在下方</div></div><strong>' + yen(reserve) + '</strong></li>');
     if (D.use_terms) sp.push('<li class="cf-row"><div class="cf-name">貸款利息<div class="muted small">負債餘額 × 年利率 ÷ 12</div></div><strong>' + yen(interestNow) + '</strong></li>');
     D.sheet_loans.forEach(function (l) { sp.push('<li class="cf-row"><div class="cf-name">' + esc(l.name) + '<div class="muted small">固定收支表，整筆當支出</div></div><strong>' + yen(l.monthly_jpy) + '</strong></li>'); });
     sp.push('<li class="cf-row cf-total"><div class="cf-name">每月合計</div><strong>' + yen(outNow) + '</strong></li>');
@@ -256,6 +280,20 @@ page_header('現金流｜資產管理'); ?>
       showCur = b.dataset.c === 'TWD' && D.twd_jpy > 0 ? 'TWD' : 'JPY';
       try { localStorage.setItem('cf-cur', showCur); } catch (er) {}
       syncCur(); render(); renderLists();
+    });
+    $('c-one-in').addEventListener('input', function () {
+      var v = this.value === '' ? 0 : +this.value;
+      if (isNaN(v) || v < 0) return;
+      reserve = showCur === 'TWD' ? v * D.twd_jpy : v;
+      try { localStorage.setItem('cf-oneoff', String(reserve)); } catch (e) {}
+      render();
+      // 只更新支出清單，不重畫輸入框（避免打字時游標跳掉）
+      var keep = $('c-one-in').value; renderLists(); $('c-one-in').value = keep;
+    });
+    $('c-one-reset').addEventListener('click', function () {
+      reserve = oneAvg;
+      try { localStorage.removeItem('cf-oneoff'); } catch (e) {}
+      render(); renderLists();
     });
     function syncCur() { $('c-cur').querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x.dataset.c === showCur); }); }
     syncCur(); render(); renderLists();

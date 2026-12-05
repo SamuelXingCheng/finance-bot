@@ -10,6 +10,8 @@ class Cashflow {
     public const ILLIQUID = ['RealEstate', 'Property', 'Insurance'];
     /** 支出平均用最近幾個完整月份 */
     public const SPEND_MONTHS = 3;
+    /** 單筆超過這個金額（日圓）又不是房租、保費、水電、稅的交易，當作一次性大額支出 */
+    public const BIG_TX = 50000;
 
     private ExchangeRateService $fx;
     private float $jpyUsd;
@@ -118,14 +120,27 @@ class Cashflow {
         $stats = new SpendingStats($sheet['rows'], [], $today, $sheet['fixed'], $sheet['rates']);
         $full = $stats->months()['full'];
         $use = array_slice($full, -self::SPEND_MONTHS);
-        $byM = array_fill_keys($use, 0); $loggedIns = array_fill_keys($use, 0);
+        $byM = array_fill_keys($use, 0); $loggedIns = array_fill_keys($use, 0); $oneM = array_fill_keys($use, 0);
+        // 專案：橫跨 3 個月以上的（例如育兒）是長期支出，留在日常；事件型的（旅行）算一次性
+        $ongoing = [];
+        foreach ($stats->projects()['list'] as $pj) if ($pj['ongoing']) $ongoing[$pj['name']] = true;
+        $oneList = [];
         foreach ($sheet['rows'] as $r) {
             $m = substr($r[1], 0, 7);
             if (!isset($byM[$m])) continue;
-            if ($r[5] === '壽險') $loggedIns[$m] += $r[8];
+            if ($r[5] === '壽險') { $loggedIns[$m] += $r[8]; continue; }
+            $proj = $r[9] ?? '';
+            $reason = null;
+            if ($proj !== '' && empty($ongoing[$proj])) $reason = '專案：' . $proj;
+            elseif (in_array($r[4], SpendingStats::NON_DAILY_CATS, true)) $reason = $r[4];
+            elseif ($r[5] === '旅行') $reason = '旅行';
+            elseif ($r[8] >= self::BIG_TX && $r[5] !== '房租' && $r[5] !== '水電瓦斯' && $r[4] !== '稅金與規費') $reason = '單筆大額';
+            if ($reason) { $oneM[$m] += $r[8]; $oneList[] = ['date' => $r[1], 'store' => $r[2], 'amount_jpy' => $r[8], 'reason' => $reason]; }
             else $byM[$m] += $r[8];
         }
+        usort($oneList, fn($a, $b) => $b['amount_jpy'] <=> $a['amount_jpy']);
         $living = $use ? array_sum($byM) / count($use) : null;
+        $oneAvg = $use ? array_sum($oneM) / count($use) : 0;
         if (!$use) $warn[] = '記帳表還沒有完整月份，無法算每月支出。';
         $prem = $stats->premiums();
         $premMonthly = $prem['n_policies'] ? $prem['monthly_jpy'] : ($use ? array_sum($loggedIns) / count($use) : 0);
@@ -150,6 +165,8 @@ class Cashflow {
             'holdings' => $holdings, 'unpriced' => $unpriced,
             'spend' => [
                 'living_jpy' => $living, 'months' => $use, 'by_month' => $byM,
+                'oneoff_avg_jpy' => $oneAvg, 'oneoff_by_month' => $oneM, 'oneoff_list' => array_slice($oneList, 0, 40), 'oneoff_n' => count($oneList),
+                'big_tx' => self::BIG_TX,
                 'premium_jpy' => $premMonthly, 'premium_from_sheet' => (bool)$prem['n_policies'],
             ],
             'loans' => $loans, 'use_terms' => $anyTerms, 'sheet_loans' => $anyTerms ? [] : $sheetLoan,
