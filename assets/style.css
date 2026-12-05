@@ -373,3 +373,14 @@ a { color: var(--accent); }
 .ai-form { margin-top: 10px; }
 .ai-form textarea { height: auto; padding: 8px 10px; resize: vertical; }
 .ai-actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 8px; }
+
+/* 總覽：專案 */
+.proj-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.proj { display: flex; flex-direction: column; gap: 6px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.proj:last-child { border-bottom: none; padding-bottom: 0; }
+.proj-head { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; background: none; border: none; padding: 0; cursor: pointer; text-align: left; font-size: 0.95rem; }
+.proj-head::before { content: '▸'; color: var(--text-secondary); margin-right: -2px; }
+.proj-head[aria-expanded="true"]::before { content: '▾'; }
+.proj-stack { height: 10px; }
+.proj-months { display: flex; gap: 6px; align-items: flex-end; overflow-x: auto; margin-top: 6px; }
+.proj-tx { margin-top: 4px; }

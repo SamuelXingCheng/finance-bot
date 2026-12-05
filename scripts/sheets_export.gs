@@ -33,6 +33,8 @@ function doGet(e) {
     jpy: head.indexOf('換算JPY'), counted: head.indexOf('計入統計')
   };
   for (var k in c) if (c[k] < 0) return out_({ ok: false, error: 'missing column: ' + k });
+  // 「專案」欄（選用）：沒有這一欄就當作全部沒有專案。同一個專案請用同一個名稱。
+  var proj = head.indexOf('專案');
 
   var rows = [];
   values.forEach(function (r) {
@@ -44,11 +46,12 @@ function doGet(e) {
       String(r[c.id]),
       d instanceof Date ? Utilities.formatDate(d, TZ, 'yyyy-MM-dd') : String(d).slice(0, 10),
       String(r[c.store]), String(r[c.item]), String(r[c.cat]), String(r[c.sub]),
-      String(r[c.pay]), String(r[c.src]), Math.round(jpy)
+      String(r[c.pay]), String(r[c.src]), Math.round(jpy),
+      proj >= 0 ? String(r[proj]).trim() : ''
     ]);
   });
   return out_({ ok: true, generated: new Date().toISOString(),
-                fields: ['id', 'date', 'store', 'item', 'category', 'subcategory', 'payment', 'source', 'jpy'],
+                fields: ['id', 'date', 'store', 'item', 'category', 'subcategory', 'payment', 'source', 'jpy', 'project'],
                 rows: rows,
                 item_fields: ['txid', 'name', 'subcategory', 'paid', 'discount', 'list', 'tax', 'jp'],
                 items: items_() });

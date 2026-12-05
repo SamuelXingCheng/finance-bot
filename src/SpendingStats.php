@@ -86,10 +86,12 @@ class SpendingStats {
         return ['all' => $all, 'full' => $full];
     }
 
-    /** 一種模式（全部／只看日常）的完整統計 */
-    public function build(bool $dailyOnly): array {
+    /** 一種模式的完整統計。$dailyOnly：不含房租、機票、旅行、壽險；$noProject：不含有填「專案」的交易 */
+    public function build(bool $dailyOnly, bool $noProject = false): array {
         $ms = $this->months();
-        $rows = $dailyOnly ? array_values(array_filter($this->rows, [self::class, 'isDaily'])) : $this->rows;
+        $rows = $this->rows;
+        if ($dailyOnly) $rows = array_values(array_filter($rows, [self::class, 'isDaily']));
+        if ($noProject) $rows = array_values(array_filter($rows, fn($r) => ($r[9] ?? '') === ''));
         $zero = array_fill_keys($ms['all'], 0);
         $total = $zero; $cats = []; $subs = []; $survey = []; $excluded = $zero;
         foreach ($rows as $r) {
@@ -123,6 +125,42 @@ class SpendingStats {
             'survey' => ['rows' => $cmp, 'mine' => $mineTotal, 'avg' => self::SURVEY_TOTAL,
                          'excluded' => self::describe($pick($excluded))['mean']],
         ];
+    }
+
+    /**
+     * 專案（記帳表「專案」欄）：每個專案的總額、各分類、各月、交易明細。
+     * 專案不受「只看日常」影響，永遠用全部資料；占比是占全部支出。
+     * 橫跨 3 個月以上的算「長期」（例如育兒），顯示每月平均；其餘當作一次性的事件（例如旅行）。
+     */
+    public function projects(): array {
+        $grand = 0; $by = [];
+        foreach ($this->rows as $r) {
+            $grand += $r[8];
+            $p = $r[9] ?? '';
+            if ($p === '') continue;
+            $o = &$by[$p];
+            $o = $o ?? ['name' => $p, 'total' => 0, 'n' => 0, 'cats' => [], 'months' => [], 'first' => $r[1], 'last' => $r[1], 'tx' => []];
+            $o['total'] += $r[8]; $o['n']++;
+            $o['cats'][$r[4]] = ($o['cats'][$r[4]] ?? 0) + $r[8];
+            $m = substr($r[1], 0, 7); $o['months'][$m] = ($o['months'][$m] ?? 0) + $r[8];
+            if ($r[1] < $o['first']) $o['first'] = $r[1];
+            if ($r[1] > $o['last']) $o['last'] = $r[1];
+            $o['tx'][] = [$r[1], $r[2], $r[4] . ($r[5] !== '' ? '／' . $r[5] : ''), $r[8]];
+            unset($o);
+        }
+        $cur = substr($this->today, 0, 7);
+        $out = [];
+        foreach ($by as $o) {
+            arsort($o['cats']); ksort($o['months']);
+            usort($o['tx'], fn($a, $b) => strcmp($a[0], $b[0]));
+            $o['share'] = $grand ? $o['total'] / $grand : 0;
+            $o['ongoing'] = count($o['months']) >= 3;
+            $fullM = array_filter(array_keys($o['months']), fn($m) => $m < $cur);
+            $o['avg_month'] = $o['ongoing'] && $fullM ? array_sum(array_map(fn($m) => $o['months'][$m], $fullM)) / count($fullM) : null;
+            $out[] = $o;
+        }
+        usort($out, fn($a, $b) => $b['total'] <=> $a['total']);
+        return ['grand' => $grand, 'list' => $out];
     }
 
     /** 家庭成員：.env 的 HOUSEHOLD_ADULTS（預設 2）與 HOUSEHOLD_KIDS（小孩生日，逗號分隔，只用來算年齡） */
@@ -167,6 +205,17 @@ class SpendingStats {
         foreach ($all['survey']['rows'] as $r) $L[] = '- ' . $r['name'] . '：我們 ' . $y($r['mine']) . '，日本 4 人家庭平均 ' . $y($r['avg']);
         $L[] = '- 合計：我們 ' . $y($all['survey']['mine']) . '，日本 4 人家庭平均 ' . $y($all['survey']['avg']) . '；另有保費與稅 每月平均 ' . $y($all['survey']['excluded']);
         $L[] = '注意：家計調查的「居住」平均很低，是因為多數家庭住自有房屋不付房租；家計調查的 4 人家庭小孩年齡不一，教育費多半來自學齡兒童。';
+
+        $pj = $this->projects();
+        if ($pj['list']) {
+            $L[] = '';
+            $L[] = '【專案（記帳表「專案」欄，一筆交易最多一個專案；專案內的支出同時也算在上面的分類和總額裡，不要重複相加）】';
+            foreach ($pj['list'] as $o) {
+                $cat = implode('、', array_map(fn($k, $v) => $k . ' ' . $y($v), array_keys($o['cats']), $o['cats']));
+                $L[] = '- ' . $o['name'] . '：總額 ' . $y($o['total']) . '（占全部支出 ' . round($o['share'] * 100, 1) . '%），' . $o['n'] . ' 筆，' . $o['first'] . ' 到 ' . $o['last']
+                     . ($o['avg_month'] !== null ? '，完整月份平均每月 ' . $y($o['avg_month']) : '') . '；分類：' . $cat;
+            }
+        }
 
         // 店家與品項（完整月份＋當月，前 15 名）
         $stores = [];
