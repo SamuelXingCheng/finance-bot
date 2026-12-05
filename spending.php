@@ -14,8 +14,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'refre
 }
 
 $t0 = microtime(true);
-$data = $svc->isConfigured() ? $svc->get() : ['rows' => [], 'fetched_at' => null, 'age' => null, 'error' => null];
+$data = $svc->isConfigured() ? $svc->get() : ['rows' => [], 'items' => [], 'fetched_at' => null, 'age' => null, 'error' => null];
 $rows = $data['rows'];
+$itemsByTx = [];
+foreach ($data['items'] as $it) $itemsByTx[$it[0]][] = [$it[1], $it[2], $it[3], $it[4]];
 $rate = new ExchangeRateService();
 $jpyToTwd = $rate->getRateToUSD('JPY') * $rate->getUsdTwdRate();
 
@@ -97,6 +99,8 @@ if (!$rows): ?>
   (function () {
     // rows: [id, date, store, item, category, subcategory, payment, source, jpy]
     var rows = <?= json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+    // items: 交易ID => [[品項名稱, 子分類, 實付金額, 折扣], ...]（記帳表的「品項明細」，沒有就是空的）
+    var items = <?= json_encode((object)$itemsByTx, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
     var COLORS = <?= json_encode(SPEND_COLORS, JSON_UNESCAPED_UNICODE) ?>;
     var JPY_TWD = <?= json_encode(round($jpyToTwd, 6)) ?>;
     var color = function (c) { return COLORS[c] || '#8f8a82'; };
@@ -117,6 +121,7 @@ if (!$rows): ?>
     var sum = function (o) { return Object.keys(o || {}).reduce(function (s, k) { return s + o[k]; }, 0); };
 
     var params = new URLSearchParams(location.search);
+    var open = {};
     var state = { month: months.indexOf(params.get('m')) >= 0 ? params.get('m') : months[months.length - 1], cat: null, all: false };
 
     var sel = $('month');
@@ -218,9 +223,17 @@ if (!$rows): ?>
       var sorted = fRows.slice().sort(function (a, b) { return b[1] < a[1] ? -1 : b[1] > a[1] ? 1 : (b[0] < a[0] ? -1 : 1); });
       var shown = state.all ? sorted : sorted.slice(0, 30);
       $('tx').innerHTML = shown.map(function (r) {
+        var its = items[r[0]], isOpen = !!open[r[0]], detail = '';
+        if (its && its.length) {
+          detail = '<button type="button" class="tx-toggle" data-tx="' + esc(r[0]) + '" aria-expanded="' + isOpen + '">' + (isOpen ? '▾ 收起品項' : '▸ ' + its.length + ' 個品項') + '</button>';
+          if (isOpen) detail += '<ul class="tx-items">' + its.map(function (i) {
+            return '<li><span class="ti-name">' + esc(i[0]) + (i[3] ? ' <span class="tag">' + esc(i[3]) + '</span>' : '') +
+              (i[1] ? '<span class="muted small ti-sub">' + esc(i[1]) + '</span>' : '') + '</span><span class="ti-amt">' + yen(i[2]) + '</span></li>';
+          }).join('') + '</ul>';
+        }
         return '<li><span class="tx-date">' + esc(r[1].slice(5).replace('-', '/')) + '</span>' +
-          '<div class="tx-main"><div class="tx-store">' + esc(r[2]) + '</div><div class="muted small tx-item">' + esc(r[3]) + '</div>' +
-          '<div class="tx-meta"><span class="swatch" style="background:' + color(r[4]) + '"></span>' + esc(r[4] + (r[5] ? '／' + r[5] : '')) + '</div></div>' +
+          '<div class="tx-main"><div class="tx-store">' + esc(r[2]) + '</div>' + (its && its.length ? '' : '<div class="muted small tx-item">' + esc(r[3]) + '</div>') +
+          '<div class="tx-meta"><span class="swatch" style="background:' + color(r[4]) + '"></span>' + esc(r[4] + (r[5] ? '／' + r[5] : '')) + '</div>' + detail + '</div>' +
           '<strong>' + yen(r[8]) + '</strong></li>';
       }).join('');
       $('tx-note').textContent = fRows.length + ' 筆';
@@ -233,6 +246,10 @@ if (!$rows): ?>
     });
     $('cat-legend').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.target.click(); } });
     $('tx-more').addEventListener('click', function () { state.all = true; render(); });
+    $('tx').addEventListener('click', function (e) {
+      var b = e.target.closest('.tx-toggle'); if (!b) return;
+      open[b.dataset.tx] = !open[b.dataset.tx]; render();
+    });
 
     render();
   })();

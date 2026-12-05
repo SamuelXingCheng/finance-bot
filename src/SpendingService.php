@@ -20,7 +20,7 @@ class SpendingService {
     }
 
     /**
-     * @return array{rows: array, fetched_at: ?string, age: ?int, error: ?string}
+     * @return array{rows: array, items: array, fetched_at: ?string, age: ?int, error: ?string}
      */
     public function get(bool $force = false): array {
         $cache = $this->readCache();
@@ -42,6 +42,7 @@ class SpendingService {
         $data = $cache ? json_decode($cache['body'], true) : null;
         return [
             'rows' => is_array($data['rows'] ?? null) ? $data['rows'] : [],
+            'items' => is_array($data['items'] ?? null) ? $data['items'] : [],
             'fetched_at' => $cache['fetched_at'] ?? null,
             'age' => $cache['age'] ?? null,
             'error' => $error,
@@ -90,8 +91,14 @@ class SpendingService {
             $rows[] = [(string)$r[0], (string)$r[1], (string)$r[2], (string)$r[3], (string)$r[4],
                        (string)$r[5], (string)$r[6], (string)$r[7], (int)$r[8]];
         }
+        // 品項明細（選用）：[交易ID, 品項名稱, 子分類, 實付金額, 折扣]
+        $items = [];
+        foreach ((array)($data['items'] ?? []) as $it) {
+            if (!is_array($it) || count($it) < 4 || (string)$it[0] === '' || (string)$it[1] === '') continue;
+            $items[] = [(string)$it[0], (string)$it[1], (string)$it[2], (int)$it[3], (string)($it[4] ?? '')];
+        }
         $pdo->prepare("UPDATE sheet_cache SET body = ?, fetched_at = NOW() WHERE name = ?")
-            ->execute([json_encode(['rows' => $rows], JSON_UNESCAPED_UNICODE), self::KEY]);
+            ->execute([json_encode(['rows' => $rows, 'items' => $items], JSON_UNESCAPED_UNICODE), self::KEY]);
         return null;
     }
 
