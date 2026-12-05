@@ -43,6 +43,9 @@ const TRIPS = [
 ];
 
 page_header('消費');
+?>
+    <nav class="subtabs"><a href="spending_overview.php">總覽</a><a href="spending.php" class="active">每月</a></nav>
+<?php
 
 if (!$svc->isConfigured()): ?>
     <section class="card empty">

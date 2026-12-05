@@ -98,7 +98,7 @@ function page_header(string $title, bool $nav = true): void {
     <nav class="topnav">
       <?php $cur = basename($_SERVER['SCRIPT_NAME'] ?? ''); ?>
       <a href="index.php" class="<?= $cur === 'index.php' ? 'active' : '' ?>">資產</a>
-      <a href="spending.php" class="<?= $cur === 'spending.php' ? 'active' : '' ?>">消費</a>
+      <a href="spending_overview.php" class="<?= in_array($cur, ['spending.php', 'spending_overview.php'], true) ? 'active' : '' ?>">消費</a>
     </nav>
     <form method="post" action="logout.php"><?= csrf_field() ?><button class="btn btn-ghost btn-sm">登出</button></form>
   </header>

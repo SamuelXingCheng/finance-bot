@@ -1,0 +1,193 @@
+<?php
+// src/SpendingStats.php
+// 消費總覽用的統計：逐月加總、平均／中位數／標準差、和日本家計調查比較、給 AI 的資料摘要。
+// 數字都在這裡用程式算，AI 只拿算好的結果來說明。
+
+class SpendingStats {
+    // 「只看日常開銷」時排除的分類／子分類（和 spending.php 相同）
+    public const NON_DAILY_CATS = ['返台相關'];
+    public const NON_DAILY_SUBS = ['房租', '旅行', '壽險'];
+
+    // 總務省「家計調査」家計収支編 二人以上の世帯・世帯人員 4 人，2025 年平均（每月，日圓）
+    // e-Stat 表 0002070009。這是平均數；家計調查沒有公布各費目的中位數。
+    public const SURVEY_YEAR = 2025;
+    public const SURVEY = [
+        '食料' => 103384, '住居' => 17245, '光熱・水道' => 25942, '家具・家事用品' => 14292,
+        '被服及び履物' => 13523, '保健医療' => 14392, '交通・通信' => 53213, '教育' => 33198,
+        '教養娯楽' => 36710, 'その他' => 51025,
+    ];
+    public const SURVEY_TOTAL = 362923;
+    public const SURVEY_ZH = [
+        '食料' => '食物', '住居' => '居住（房租等）', '光熱・水道' => '水電瓦斯', '家具・家事用品' => '家具家事用品',
+        '被服及び履物' => '衣服鞋子', '保健医療' => '醫療保健', '交通・通信' => '交通通訊', '教育' => '教育',
+        '教養娯楽' => '休閒娛樂', 'その他' => '其他',
+    ];
+
+    /** 記帳表的分類／子分類 → 家計調查費目；回傳 null 表示家計調查不算消費支出（保費、稅） */
+    public static function surveyCat(string $cat, string $sub): ?string {
+        if ($sub === '壽險' || $sub === '國民健康保險稅') return null;
+        if ($cat === '稅金與規費') return $sub === '行政手續' ? 'その他' : null;
+        if ($cat === '住房') return $sub === '水電瓦斯' ? '光熱・水道' : '住居';
+        if ($cat === '通訊與訂閱') return in_array($sub, ['手機', '網路'], true) ? '交通・通信' : ($sub === '影音訂閱' ? '教養娯楽' : 'その他');
+        if ($cat === '其他' && $sub === '郵資') return '交通・通信';
+        $map = [
+            '餐飲' => '食料', '生活用品' => '家具・家事用品', '治裝' => '被服及び履物', '醫療保險' => '保健医療',
+            '交通' => '交通・通信', '返台相關' => '交通・通信', '學業與研究' => '教育', '社交與娛樂' => '教養娯楽',
+        ];
+        return $map[$cat] ?? 'その他';
+    }
+
+    public static function isDaily(array $r): bool {
+        return !in_array($r[4], self::NON_DAILY_CATS, true) && !in_array($r[5], self::NON_DAILY_SUBS, true);
+    }
+
+    /** 平均、中位數、樣本標準差、變異係數、最小、最大、每月趨勢（線性迴歸斜率） */
+    public static function describe(array $v): array {
+        $n = count($v);
+        if (!$n) return ['n' => 0, 'mean' => 0, 'median' => 0, 'sd' => 0, 'cv' => null, 'min' => 0, 'max' => 0, 'slope' => 0];
+        $mean = array_sum($v) / $n;
+        $s = $v; sort($s);
+        $median = $n % 2 ? $s[intdiv($n, 2)] : ($s[$n / 2 - 1] + $s[$n / 2]) / 2;
+        $sd = 0;
+        if ($n > 1) { foreach ($v as $x) $sd += ($x - $mean) ** 2; $sd = sqrt($sd / ($n - 1)); }
+        $slope = 0;
+        if ($n > 1) {
+            $xm = ($n - 1) / 2; $num = 0; $den = 0;
+            foreach (array_values($v) as $i => $x) { $num += ($i - $xm) * ($x - $mean); $den += ($i - $xm) ** 2; }
+            $slope = $den ? $num / $den : 0;
+        }
+        return ['n' => $n, 'mean' => $mean, 'median' => $median, 'sd' => $sd, 'cv' => $mean > 0 && $n > 1 ? $sd / $mean : null,
+                'min' => min($v), 'max' => max($v), 'slope' => $slope];
+    }
+
+    private array $rows;
+    private array $items;
+    private string $today;
+
+    public function __construct(array $rows, array $items = [], ?string $today = null) {
+        $this->rows = $rows;
+        $this->items = $items;
+        $this->today = $today ?? date('Y-m-d');
+    }
+
+    /** 有資料的月份（含當月）與「完整月份」（拿來算統計：不含當月，也不含資料從月中才開始的第一個月） */
+    public function months(): array {
+        $all = [];
+        foreach ($this->rows as $r) $all[substr($r[1], 0, 7)] = 1;
+        ksort($all);
+        $all = array_keys($all);
+        $cur = substr($this->today, 0, 7);
+        $first = $this->rows ? min(array_map(fn($r) => $r[1], $this->rows)) : null;
+        $full = array_values(array_filter($all, function ($m) use ($cur, $first) {
+            if ($m >= $cur) return false;
+            if ($first && substr($first, 0, 7) === $m && (int)substr($first, 8, 2) > 5) return false;
+            return true;
+        }));
+        return ['all' => $all, 'full' => $full];
+    }
+
+    /** 一種模式（全部／只看日常）的完整統計 */
+    public function build(bool $dailyOnly): array {
+        $ms = $this->months();
+        $rows = $dailyOnly ? array_values(array_filter($this->rows, [self::class, 'isDaily'])) : $this->rows;
+        $zero = array_fill_keys($ms['all'], 0);
+        $total = $zero; $cats = []; $subs = []; $survey = []; $excluded = $zero;
+        foreach ($rows as $r) {
+            $m = substr($r[1], 0, 7); $v = $r[8];
+            $total[$m] += $v;
+            $cats[$r[4]] = $cats[$r[4]] ?? $zero; $cats[$r[4]][$m] += $v;
+            $sk = $r[4] . '／' . ($r[5] !== '' ? $r[5] : '（未填）');
+            $subs[$sk] = $subs[$sk] ?? ['cat' => $r[4], 'm' => $zero]; $subs[$sk]['m'][$m] += $v;
+            $sc = self::surveyCat($r[4], $r[5]);
+            if ($sc === null) { $excluded[$m] += $v; continue; }
+            $survey[$sc] = $survey[$sc] ?? $zero; $survey[$sc][$m] += $v;
+        }
+        $pick = fn(array $byM) => array_map(fn($m) => $byM[$m] ?? 0, $ms['full']);
+        $catOut = [];
+        foreach ($cats as $c => $byM) $catOut[] = ['name' => $c, 'm' => $byM, 'stat' => self::describe($pick($byM))];
+        usort($catOut, fn($a, $b) => $b['stat']['mean'] <=> $a['stat']['mean'] ?: array_sum($b['m']) <=> array_sum($a['m']));
+        $subOut = [];
+        foreach ($subs as $k => $o) $subOut[] = ['name' => $k, 'cat' => $o['cat'], 'm' => $o['m'], 'stat' => self::describe($pick($o['m']))];
+        usort($subOut, fn($a, $b) => $b['stat']['mean'] <=> $a['stat']['mean']);
+
+        $cmp = [];
+        foreach (self::SURVEY as $k => $avg) {
+            $mine = self::describe($pick($survey[$k] ?? $zero))['mean'];
+            $cmp[] = ['key' => $k, 'name' => self::SURVEY_ZH[$k], 'mine' => $mine, 'avg' => $avg];
+        }
+        $mineTotal = array_sum(array_column($cmp, 'mine'));
+        return [
+            'months' => $ms['all'], 'full' => $ms['full'],
+            'total' => ['m' => $total, 'stat' => self::describe($pick($total))],
+            'cats' => $catOut, 'subs' => $subOut,
+            'survey' => ['rows' => $cmp, 'mine' => $mineTotal, 'avg' => self::SURVEY_TOTAL,
+                         'excluded' => self::describe($pick($excluded))['mean']],
+        ];
+    }
+
+    /** 家庭成員：.env 的 HOUSEHOLD_ADULTS（預設 2）與 HOUSEHOLD_KIDS（小孩生日，逗號分隔，只用來算年齡） */
+    public function household(): array {
+        $adults = defined('HOUSEHOLD_ADULTS') && HOUSEHOLD_ADULTS !== '' ? (int)HOUSEHOLD_ADULTS : 2;
+        $ages = [];
+        if (defined('HOUSEHOLD_KIDS') && HOUSEHOLD_KIDS !== '') {
+            $now = new DateTimeImmutable($this->today);
+            foreach (explode(',', HOUSEHOLD_KIDS) as $b) {
+                $b = trim($b);
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $b)) continue;
+                $d = (new DateTimeImmutable($b))->diff($now);
+                $ages[] = $d->y . ' 歲' . ($d->m ? ' ' . $d->m . ' 個月' : '');
+            }
+        }
+        return ['adults' => $adults, 'kids' => count($ages), 'ages' => $ages, 'size' => $adults + count($ages)];
+    }
+
+    /** 給 AI 的資料摘要（全部用算好的數字，不含交易 ID、卡號等） */
+    public function aiContext(): string {
+        $y = fn($x) => '¥' . number_format(round($x));
+        $all = $this->build(false);
+        $daily = $this->build(true);
+        $h = $this->household();
+        $L = [];
+        $L[] = '今天：' . $this->today . '。單位：日圓（台幣支出已依月均匯率換算）。家庭：東京八王子，大人 ' . $h['adults'] . ' 人、小孩 ' . $h['kids'] . ' 人'
+             . ($h['ages'] ? '（' . implode('、', $h['ages']) . '）' : '') . '。';
+        $L[] = '資料月份：' . implode('、', $all['months']) . '；用來算統計的完整月份：' . (implode('、', $all['full']) ?: '無') . '（當月尚未結束，收據可能還沒輸入完）。';
+        $L[] = '';
+        $L[] = '【每月總支出】';
+        foreach ($all['months'] as $m) $L[] = "- {$m}：全部 " . $y($all['total']['m'][$m]) . '，日常（不含房租、返台機票、旅行、壽險）' . $y($daily['total']['m'][$m]);
+        $s = $all['total']['stat']; $d = $daily['total']['stat'];
+        $L[] = '完整月份統計：全部 平均 ' . $y($s['mean']) . '、中位數 ' . $y($s['median']) . '、標準差 ' . $y($s['sd']) . '；日常 平均 ' . $y($d['mean']) . '、中位數 ' . $y($d['median']) . '、標準差 ' . $y($d['sd']);
+        $L[] = '';
+        $L[] = '【分類逐月】（' . implode(' / ', $all['months']) . '｜完整月份平均｜標準差）';
+        foreach ($all['cats'] as $c) $L[] = '- ' . $c['name'] . '：' . implode(' / ', array_map($y, array_values($c['m']))) . '｜' . $y($c['stat']['mean']) . '｜' . $y($c['stat']['sd']);
+        $L[] = '';
+        $L[] = '【子分類逐月】（前 30 名）';
+        foreach (array_slice($all['subs'], 0, 30) as $c) $L[] = '- ' . $c['name'] . '：' . implode(' / ', array_map($y, array_values($c['m']))) . '｜平均 ' . $y($c['stat']['mean']);
+        $L[] = '';
+        $L[] = '【和日本家計調查比較】' . self::SURVEY_YEAR . ' 年 二人以上世帯中「4 人家庭」的每月平均（全國、平均數，不是中位數）。我們的數字是完整月份平均，保費與稅不算消費支出另計。';
+        foreach ($all['survey']['rows'] as $r) $L[] = '- ' . $r['name'] . '：我們 ' . $y($r['mine']) . '，日本 4 人家庭平均 ' . $y($r['avg']);
+        $L[] = '- 合計：我們 ' . $y($all['survey']['mine']) . '，日本 4 人家庭平均 ' . $y($all['survey']['avg']) . '；另有保費與稅 每月平均 ' . $y($all['survey']['excluded']);
+        $L[] = '注意：家計調查的「居住」平均很低，是因為多數家庭住自有房屋不付房租；家計調查的 4 人家庭小孩年齡不一，教育費多半來自學齡兒童。';
+
+        // 店家與品項（完整月份＋當月，前 15 名）
+        $stores = [];
+        foreach ($this->rows as $r) { $st = &$stores[$r[2]]; $st['v'] = ($st['v'] ?? 0) + $r[8]; $st['n'] = ($st['n'] ?? 0) + 1; unset($st); }
+        uasort($stores, fn($a, $b) => $b['v'] <=> $a['v']);
+        $L[] = '';
+        $L[] = '【店家花費前 15 名（全部月份）】';
+        foreach (array_slice($stores, 0, 15, true) as $k => $o) $L[] = "- {$k}：" . $y($o['v']) . "（{$o['n']} 次）";
+        if ($this->items) {
+            $txIds = array_flip(array_map(fn($r) => $r[0], $this->rows));
+            $it = [];
+            foreach ($this->items as $i) {
+                if (!isset($txIds[$i[0]])) continue;
+                $name = trim(preg_replace('/[（(]\s*原價[^)）]*[)）]/u', '', (string)$i[1]));
+                $o = &$it[$name]; $o['v'] = ($o['v'] ?? 0) + (int)$i[3]; $o['n'] = ($o['n'] ?? 0) + 1; unset($o);
+            }
+            uasort($it, fn($a, $b) => $b['v'] <=> $a['v']);
+            $L[] = '';
+            $L[] = '【收據品項花費前 25 名（只有有品項明細的收據）】';
+            foreach (array_slice($it, 0, 25, true) as $k => $o) $L[] = "- {$k}：" . $y($o['v']) . "（{$o['n']} 次）";
+        }
+        return implode("\n", $L);
+    }
+}
