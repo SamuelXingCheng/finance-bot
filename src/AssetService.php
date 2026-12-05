@@ -449,10 +449,22 @@ class AssetService {
      * 刪除單筆歷史快照，主表改回剩下最新的一筆
      */
     public function deleteSnapshot(int $userId, string $accountName, string $currency, string $snapshotDate): bool {
+        return $this->deleteSnapshots($userId, $accountName, $currency, [$snapshotDate]) > 0;
+    }
+
+    /**
+     * 一次刪除多筆歷史快照，主表改回剩下最新的一筆。回傳刪除筆數。
+     */
+    public function deleteSnapshots(int $userId, string $accountName, string $currency, array $dates): int {
+        $dates = array_values(array_unique(array_filter($dates, fn($d) => is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d))));
+        if (!$dates) return 0;
         try {
-            $ok = $this->pdo->prepare("DELETE FROM account_balance_history
-                                       WHERE user_id = ? AND account_name = ? AND currency_unit = ? AND snapshot_date = ?")
-                ->execute([$userId, $accountName, $currency, $snapshotDate]);
+            $this->pdo->beginTransaction();
+            $in = implode(',', array_fill(0, count($dates), '?'));
+            $st = $this->pdo->prepare("DELETE FROM account_balance_history
+                                       WHERE user_id = ? AND account_name = ? AND currency_unit = ? AND snapshot_date IN ($in)");
+            $st->execute(array_merge([$userId, $accountName, $currency], $dates));
+            $n = $st->rowCount();
 
             $stmt = $this->pdo->prepare("SELECT balance, snapshot_date FROM account_balance_history
                                          WHERE user_id = ? AND account_name = ? AND currency_unit = ?
@@ -462,10 +474,12 @@ class AssetService {
                 $this->pdo->prepare("UPDATE accounts SET balance = ?, last_updated_at = ? WHERE user_id = ? AND name = ? AND currency_unit = ?")
                     ->execute([$last['balance'], $last['snapshot_date'] . ' 00:00:00', $userId, $accountName, $currency]);
             }
-            return $ok;
+            $this->pdo->commit();
+            return $n;
         } catch (PDOException $e) {
-            error_log("deleteSnapshot failed: " . $e->getMessage());
-            return false;
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            error_log("deleteSnapshots failed: " . $e->getMessage());
+            return 0;
         }
     }
 }

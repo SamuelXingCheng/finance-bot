@@ -210,3 +210,10 @@ a { color: var(--accent); }
 .holding-now .pos { color: var(--up); }
 .holding-now .neg { color: var(--down); }
 [hidden] { display: none !important; }
+
+/* 快照批次刪除 */
+.snap-tools { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.snap-tools .check { margin: 0; color: var(--text); }
+.snap-tools .btn { margin-left: auto; }
+.snap-tools .btn:disabled { opacity: 0.4; cursor: default; }
+.snap-row { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text); font-size: 0.9rem; cursor: pointer; }
