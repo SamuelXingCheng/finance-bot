@@ -3,12 +3,29 @@
 require_once __DIR__ . '/src/bootstrap.php';
 require_once __DIR__ . '/src/SpendingService.php';
 require_once __DIR__ . '/src/Cashflow.php';
+require_once __DIR__ . '/src/CashflowSettings.php';
 
 $uid = require_login();
 $assetService = new AssetService();
 $svc = new SpendingService();
 $sheet = $svc->isConfigured() ? $svc->get() : ['rows' => [], 'fixed' => [], 'rates' => [], 'error' => null];
-$cf = (new Cashflow(new ExchangeRateService()))->build($assetService->getAccounts($uid), $assetService->getLoanTerms($uid), $sheet);
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    check_csrf();
+    $action = $_POST['action'] ?? '';
+    if ($action === 'save_oneoff') {
+        $ok = CashflowSettings::save($uid, CashflowSettings::sanitize($_POST));
+        flash($ok ? '已儲存一次性支出的規則' : '儲存失敗', $ok ? 'ok' : 'error');
+    } elseif ($action === 'reset_oneoff') {
+        CashflowSettings::reset($uid);
+        flash('已還原預設規則');
+    }
+    redirect('cashflow.php#c-one-card');
+}
+
+$cf = (new Cashflow(new ExchangeRateService()))->build($assetService->getAccounts($uid), $assetService->getLoanTerms($uid), $sheet, null, CashflowSettings::load($uid));
+$rules = $cf['spend']['rules'];
+$rs = $rules['settings'];
 
 page_header('現金流｜資產管理'); ?>
 <?php if (!$svc->isConfigured()): ?>
@@ -68,6 +85,74 @@ page_header('現金流｜資產管理'); ?>
       </label>
       <p class="muted small" id="c-one-help"></p>
       <details class="cf-details"><summary id="c-one-sum">明細</summary><ul class="cf-list" id="c-one-list"></ul></details>
+      <details class="cf-details" id="c-rules">
+        <summary>分類規則設定<?= $rules['is_default'] ? '（目前是預設）' : '（已自訂）' ?></summary>
+        <form method="post" class="cf-rules">
+          <?= csrf_field() ?><input type="hidden" name="action" value="save_oneoff">
+          <p class="muted small">符合下面任何一條的交易，算一次性，不放進日常支出的平均。只看最近 <?= count($cf['spend']['months']) ?> 個完整月份。</p>
+          <div class="row">
+            <label>單筆超過（日圓）算一次性
+              <input class="input" type="number" name="big_tx" min="0" step="1000" inputmode="numeric" value="<?= h($rs['big_tx']) ?>">
+              <span class="muted small">填 0 代表不用這條</span>
+            </label>
+            <label>專案橫跨不到幾個月算一次性
+              <input class="input" type="number" name="proj_months" min="0" max="36" inputmode="numeric" value="<?= h($rs['proj_months']) ?>">
+              <span class="muted small">填 0 代表不用這條</span>
+            </label>
+          </div>
+
+          <h4>專案</h4>
+<?php if ($rules['projects']): ?>
+          <div class="ov-scroll"><table class="ov-table cf-rtable">
+            <thead><tr><th class="sticky">專案</th><th class="num">橫跨</th><th class="num">總額</th><th>算成</th></tr></thead>
+            <tbody>
+<?php foreach ($rules['projects'] as $pj): ?>
+              <tr>
+                <td class="sticky"><?= h($pj['name']) ?></td>
+                <td class="num"><?= (int)$pj['months'] ?> 個月</td>
+                <td class="num cf-amt" data-jpy="<?= (int)$pj['total_jpy'] ?>"></td>
+                <td><select class="input" name="proj[<?= h($pj['name']) ?>]">
+                  <option value="">自動（<?= $pj['auto'] === 'one' ? '一次性' : '日常' ?>）</option>
+                  <option value="one" <?= $pj['override'] === 'one' ? 'selected' : '' ?>>一次性</option>
+                  <option value="daily" <?= $pj['override'] === 'daily' ? 'selected' : '' ?>>日常</option>
+                </select></td>
+              </tr>
+<?php endforeach; ?>
+            </tbody>
+          </table></div>
+<?php else: ?>
+          <p class="muted small">記帳表還沒有填「專案」。</p>
+<?php endif; ?>
+
+          <h4>分類</h4>
+          <p class="muted small"><b>一次性</b>＝這個分類或子分類一律算一次性。<b>不套用門檻</b>＝金額再大也算日常（例如房租）。</p>
+          <div class="ov-scroll"><table class="ov-table cf-rtable">
+            <thead><tr><th class="sticky">分類／子分類</th><th class="num">近期金額</th><th class="ctr">一次性</th><th class="ctr">不套用門檻</th></tr></thead>
+            <tbody>
+<?php $lastCat = null; foreach ($rules['pairs'] as $pr):
+  if ($pr['cat'] !== $lastCat): $lastCat = $pr['cat']; ?>
+              <tr class="cat-row">
+                <td class="sticky"><?= h($pr['cat']) ?></td><td></td>
+                <td class="ctr"><input type="checkbox" name="cats[]" value="<?= h($pr['cat']) ?>" <?= in_array($pr['cat'], $rs['cats'], true) ? 'checked' : '' ?> aria-label="<?= h($pr['cat']) ?> 整個分類算一次性"></td>
+                <td></td>
+              </tr>
+<?php endif; ?>
+              <tr class="sub-row">
+                <td class="sticky"><span class="sub-name"><?= h($pr['sub']) ?></span></td>
+                <td class="num cf-amt" data-jpy="<?= (int)$pr['jpy'] ?>"></td>
+                <td class="ctr"><input type="checkbox" name="subs[]" value="<?= h($pr['key']) ?>" <?= in_array($pr['key'], $rs['subs'], true) ? 'checked' : '' ?> aria-label="<?= h($pr['key']) ?> 算一次性"></td>
+                <td class="ctr"><input type="checkbox" name="exempt[]" value="<?= h($pr['key']) ?>" <?= in_array($pr['key'], $rs['exempt'], true) ? 'checked' : '' ?> aria-label="<?= h($pr['key']) ?> 不套用單筆門檻"></td>
+              </tr>
+<?php endforeach; ?>
+            </tbody>
+          </table></div>
+          <div class="cf-actions">
+            <button class="btn btn-primary btn-sm">儲存規則</button>
+            <button class="btn btn-ghost btn-sm" form="c-rules-reset" onclick="return confirm('還原成預設規則？')">還原預設</button>
+          </div>
+        </form>
+        <form method="post" id="c-rules-reset"><?= csrf_field() ?><input type="hidden" name="action" value="reset_oneoff"></form>
+      </details>
     </section>
 
     <section class="card">
@@ -201,7 +286,8 @@ page_header('現金流｜資產管理'); ?>
     $('c-one-cur').textContent = showCur === 'TWD' ? '台幣' : '日圓';
     $('c-one-in').value = Math.round(conv(reserve));
     $('c-one-note').textContent = '最近 ' + D.spend.months.length + ' 個月實際平均每月 ' + yen(oneAvg);
-    $('c-one-help').textContent = '短期的高消費（旅行、返台機票、事件型專案、單筆大額）不放進日常支出，免得把每月的支出推高；但它們是真的會花掉的錢，所以另外預留。填 0 代表不預留，看純日常的現金流。長期專案（例如育兒）仍算日常。';
+    $('c-one-help').textContent = '短期的高消費不放進日常支出，免得把每月的支出推高；但它們是真的會花掉的錢，所以另外預留。填 0 代表不預留，看純日常的現金流。哪些算一次性，在下面的「分類規則設定」調整。';
+    document.querySelectorAll('.cf-amt').forEach(function (e) { e.textContent = yen(+e.dataset.jpy); });
     $('c-one-sum').textContent = ol.length ? '明細（' + D.spend.oneoff_n + ' 筆' + (D.spend.oneoff_n > ol.length ? '，列最大的 ' + ol.length + ' 筆' : '') + '）' : '最近沒有一次性大額支出';
     $('c-one-list').innerHTML = ol.map(function (o) {
       return '<li class="cf-row"><div class="cf-name">' + esc(o.store || '—') + '<div class="muted small">' + esc(o.date) + '・' + esc(o.reason) + '</div></div><strong>' + yen(o.amount_jpy) + '</strong></li>';
@@ -225,7 +311,7 @@ page_header('現金流｜資產管理'); ?>
     var ms = D.spend.months.map(ym).join('、');
     sp.push('<li class="cf-row"><div class="cf-name">生活支出<div class="muted small">記帳表 ' + esc(ms || '—') + ' 平均（不含保費和一次性大額支出）</div></div><strong>' + (D.spend.living_jpy === null ? '—' : yen(living)) + '</strong></li>');
     sp.push('<li class="cf-row"><div class="cf-name">保費<div class="muted small">' + (D.spend.premium_from_sheet ? '固定收支表年保費 ÷ 12' : '交易表壽險扣款平均') + '</div></div><strong>' + yen(prem) + '</strong></li>');
-    sp.push('<li class="cf-row"><div class="cf-name">一次性大額支出預留<div class="muted small">' + (Math.round(reserve) === Math.round(oneAvg) ? '最近 ' + D.spend.months.length + ' 個月的實際平均，' : '你設定的金額，') + '旅行、機票、單筆 ' + yen(D.spend.big_tx) + ' 以上，明細在下方</div></div><strong>' + yen(reserve) + '</strong></li>');
+    sp.push('<li class="cf-row"><div class="cf-name">一次性大額支出預留<div class="muted small">' + (Math.round(reserve) === Math.round(oneAvg) ? '最近 ' + D.spend.months.length + ' 個月的實際平均，' : '你設定的金額，') + '依下方規則歸類，明細在卡片裡</div></div><strong>' + yen(reserve) + '</strong></li>');
     if (D.use_terms) sp.push('<li class="cf-row"><div class="cf-name">貸款利息<div class="muted small">負債餘額 × 年利率 ÷ 12</div></div><strong>' + yen(interestNow) + '</strong></li>');
     D.sheet_loans.forEach(function (l) { sp.push('<li class="cf-row"><div class="cf-name">' + esc(l.name) + '<div class="muted small">固定收支表，整筆當支出</div></div><strong>' + yen(l.monthly_jpy) + '</strong></li>'); });
     sp.push('<li class="cf-row cf-total"><div class="cf-name">每月合計</div><strong>' + yen(outNow) + '</strong></li>');
