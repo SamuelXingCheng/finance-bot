@@ -4,14 +4,13 @@
 // 所有數字都在這裡算好、換成日圓；逐月推估交給頁面上的 JavaScript（讓使用者改假設年增率時不用重新載入）。
 require_once __DIR__ . '/SpendingStats.php';
 require_once __DIR__ . '/YieldService.php';
+require_once __DIR__ . '/CashflowSettings.php';
 
 class Cashflow {
     /** 算「可動用資產」時不計入的類型（房地產、動產、保單價值不容易變現） */
     public const ILLIQUID = ['RealEstate', 'Property', 'Insurance'];
     /** 支出平均用最近幾個完整月份 */
     public const SPEND_MONTHS = 3;
-    /** 單筆超過這個金額（日圓）又不是房租、保費、水電、稅的交易，當作一次性大額支出 */
-    public const BIG_TX = 50000;
 
     private ExchangeRateService $fx;
     private float $jpyUsd;
@@ -43,8 +42,9 @@ class Cashflow {
      * @param array $accounts AssetService::getAccounts()
      * @param array $loanTerms AssetService::getLoanTerms()
      * @param array $sheet SpendingService::get()（rows, fixed, rates）
+     * @param ?array $saved CashflowSettings::load()；null 代表用預設規則
      */
-    public function build(array $accounts, array $loanTerms, array $sheet, ?string $today = null): array {
+    public function build(array $accounts, array $loanTerms, array $sheet, ?string $today = null, ?array $saved = null): array {
         $today = $today ?? date('Y-m-d');
         $curMonth = substr($today, 0, 7);
         $warn = [];
@@ -121,20 +121,47 @@ class Cashflow {
         $full = $stats->months()['full'];
         $use = array_slice($full, -self::SPEND_MONTHS);
         $byM = array_fill_keys($use, 0); $loggedIns = array_fill_keys($use, 0); $oneM = array_fill_keys($use, 0);
-        // 專案：橫跨 3 個月以上的（例如育兒）是長期支出，留在日常；事件型的（旅行）算一次性
-        $ongoing = [];
-        foreach ($stats->projects()['list'] as $pj) if ($pj['ongoing']) $ongoing[$pj['name']] = true;
+        $key = fn($r) => $r[4] . '／' . ($r[5] !== '' ? $r[5] : '（未填）');
+
+        // 記帳表裡出現過的分類／子分類（供設定畫面列出）與最近幾個月各自的金額
+        $pairs = [];
+        foreach ($sheet['rows'] as $r) {
+            if ($r[5] === '壽險') continue;
+            $k = $key($r);
+            $pairs[$k] = $pairs[$k] ?? ['key' => $k, 'cat' => $r[4], 'sub' => $r[5] !== '' ? $r[5] : '（未填）', 'jpy' => 0, 'n' => 0];
+            $pairs[$k]['n']++;
+            if (isset($byM[substr($r[1], 0, 7)])) $pairs[$k]['jpy'] += $r[8];
+        }
+        ksort($pairs);
+        $defaults = CashflowSettings::defaults(array_keys($pairs));
+        $set = $saved ? array_merge($defaults, $saved) : $defaults;
+
+        // 專案：橫跨的月份數少於門檻的算一次性（事件型，例如旅行）；長期的（例如育兒）留在日常。個別專案可強制指定
+        $projInfo = [];
+        foreach ($stats->projects()['list'] as $pj) {
+            $nM = count($pj['months']);
+            $auto = $set['proj_months'] > 0 && $nM < $set['proj_months'] ? 'one' : 'daily';
+            $projInfo[$pj['name']] = ['name' => $pj['name'], 'months' => $nM, 'total_jpy' => $pj['total'], 'auto' => $auto,
+                                      'override' => $set['proj'][$pj['name']] ?? null];
+        }
+
         $oneList = [];
         foreach ($sheet['rows'] as $r) {
             $m = substr($r[1], 0, 7);
             if (!isset($byM[$m])) continue;
             if ($r[5] === '壽險') { $loggedIns[$m] += $r[8]; continue; }
-            $proj = $r[9] ?? '';
-            $reason = null;
-            if ($proj !== '' && empty($ongoing[$proj])) $reason = '專案：' . $proj;
-            elseif (in_array($r[4], SpendingStats::NON_DAILY_CATS, true)) $reason = $r[4];
-            elseif ($r[5] === '旅行') $reason = '旅行';
-            elseif ($r[8] >= self::BIG_TX && $r[5] !== '房租' && $r[5] !== '水電瓦斯' && $r[4] !== '稅金與規費') $reason = '單筆大額';
+            $proj = $r[9] ?? ''; $k = $key($r);
+            $reason = null; $forcedDaily = false;
+            if ($proj !== '' && isset($projInfo[$proj])) {
+                $pi = $projInfo[$proj];
+                if ($pi['override'] === 'daily') $forcedDaily = true;
+                elseif (($pi['override'] ?? $pi['auto']) === 'one') $reason = '專案：' . $proj;
+            }
+            if (!$reason && !$forcedDaily) {
+                if (in_array($r[4], $set['cats'], true)) $reason = $r[4];
+                elseif (in_array($k, $set['subs'], true)) $reason = $r[5] !== '' ? $r[5] : $r[4];
+                elseif ($set['big_tx'] > 0 && $r[8] >= $set['big_tx'] && !in_array($k, $set['exempt'], true)) $reason = '單筆大額';
+            }
             if ($reason) { $oneM[$m] += $r[8]; $oneList[] = ['date' => $r[1], 'store' => $r[2], 'amount_jpy' => $r[8], 'reason' => $reason]; }
             else $byM[$m] += $r[8];
         }
@@ -166,7 +193,9 @@ class Cashflow {
             'spend' => [
                 'living_jpy' => $living, 'months' => $use, 'by_month' => $byM,
                 'oneoff_avg_jpy' => $oneAvg, 'oneoff_by_month' => $oneM, 'oneoff_list' => array_slice($oneList, 0, 40), 'oneoff_n' => count($oneList),
-                'big_tx' => self::BIG_TX,
+                'big_tx' => $set['big_tx'],
+                'rules' => ['settings' => $set, 'defaults' => $defaults, 'is_default' => !$saved,
+                            'pairs' => array_values($pairs), 'projects' => array_values($projInfo)],
                 'premium_jpy' => $premMonthly, 'premium_from_sheet' => (bool)$prem['n_policies'],
             ],
             'loans' => $loans, 'use_terms' => $anyTerms, 'sheet_loans' => $anyTerms ? [] : $sheetLoan,
