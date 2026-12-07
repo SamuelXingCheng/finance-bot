@@ -43,8 +43,9 @@ class Cashflow {
      * @param array $loanTerms AssetService::getLoanTerms()
      * @param array $sheet SpendingService::get()（rows, fixed, rates）
      * @param ?array $saved CashflowSettings::load()；null 代表用預設規則
+     * @param array $marks CashflowSettings::marks()（逐筆標記：交易 ID => one｜daily）
      */
-    public function build(array $accounts, array $loanTerms, array $sheet, ?string $today = null, ?array $saved = null): array {
+    public function build(array $accounts, array $loanTerms, array $sheet, ?string $today = null, ?array $saved = null, array $marks = []): array {
         $today = $today ?? date('Y-m-d');
         $curMonth = substr($today, 0, 7);
         $warn = [];
@@ -145,14 +146,18 @@ class Cashflow {
                                       'override' => $set['proj'][$pj['name']] ?? null];
         }
 
-        $oneList = [];
+        // 分類順序：逐筆標記 > 專案強制指定 > 專案自動／分類／子分類規則。
+        // 單筆金額超過門檻的不會自動算一次性，只會列在「待確認」，由你決定。
+        $oneList = []; $candidates = []; $markedDaily = [];
         foreach ($sheet['rows'] as $r) {
             $m = substr($r[1], 0, 7);
             if (!isset($byM[$m])) continue;
             if ($r[5] === '壽險') { $loggedIns[$m] += $r[8]; continue; }
-            $proj = $r[9] ?? ''; $k = $key($r);
-            $reason = null; $forcedDaily = false;
-            if ($proj !== '' && isset($projInfo[$proj])) {
+            $id = (string)$r[0]; $proj = $r[9] ?? ''; $k = $key($r);
+            $mark = $marks[$id] ?? null;
+            $reason = null; $forcedDaily = $mark === 'daily';
+            if ($mark === 'one') $reason = '你標記為一次性';
+            if (!$reason && !$forcedDaily && $proj !== '' && isset($projInfo[$proj])) {
                 $pi = $projInfo[$proj];
                 if ($pi['override'] === 'daily') $forcedDaily = true;
                 elseif (($pi['override'] ?? $pi['auto']) === 'one') $reason = '專案：' . $proj;
@@ -160,12 +165,16 @@ class Cashflow {
             if (!$reason && !$forcedDaily) {
                 if (in_array($r[4], $set['cats'], true)) $reason = $r[4];
                 elseif (in_array($k, $set['subs'], true)) $reason = $r[5] !== '' ? $r[5] : $r[4];
-                elseif ($set['big_tx'] > 0 && $r[8] >= $set['big_tx'] && !in_array($k, $set['exempt'], true)) $reason = '單筆大額';
             }
-            if ($reason) { $oneM[$m] += $r[8]; $oneList[] = ['date' => $r[1], 'store' => $r[2], 'amount_jpy' => $r[8], 'reason' => $reason]; }
-            else $byM[$m] += $r[8];
+            $row = ['id' => $id, 'date' => $r[1], 'store' => $r[2], 'cat' => $k, 'amount_jpy' => $r[8]];
+            if ($reason) { $oneM[$m] += $r[8]; $oneList[] = $row + ['reason' => $reason, 'marked' => $mark === 'one']; continue; }
+            $byM[$m] += $r[8];
+            if ($mark === 'daily') $markedDaily[] = $row;
+            elseif ($set['big_tx'] > 0 && $r[8] >= $set['big_tx'] && !in_array($k, $set['exempt'], true)) $candidates[] = $row;
         }
         usort($oneList, fn($a, $b) => $b['amount_jpy'] <=> $a['amount_jpy']);
+        usort($candidates, fn($a, $b) => $b['amount_jpy'] <=> $a['amount_jpy']);
+        usort($markedDaily, fn($a, $b) => $b['amount_jpy'] <=> $a['amount_jpy']);
         $living = $use ? array_sum($byM) / count($use) : null;
         $oneAvg = $use ? array_sum($oneM) / count($use) : 0;
         if (!$use) $warn[] = '記帳表還沒有完整月份，無法算每月支出。';
@@ -193,6 +202,8 @@ class Cashflow {
             'spend' => [
                 'living_jpy' => $living, 'months' => $use, 'by_month' => $byM,
                 'oneoff_avg_jpy' => $oneAvg, 'oneoff_by_month' => $oneM, 'oneoff_list' => array_slice($oneList, 0, 40), 'oneoff_n' => count($oneList),
+                'candidates' => array_slice($candidates, 0, 40), 'candidates_n' => count($candidates), 'candidates_jpy' => array_sum(array_column($candidates, 'amount_jpy')),
+                'marked_daily' => $markedDaily,
                 'big_tx' => $set['big_tx'],
                 'rules' => ['settings' => $set, 'defaults' => $defaults, 'is_default' => !$saved,
                             'pairs' => array_values($pairs), 'projects' => array_values($projInfo)],

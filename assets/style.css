@@ -426,3 +426,8 @@ a { color: var(--accent); }
 .cf-rtable input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
 .cf-rtable select.input { padding: 3px 6px; min-width: 110px; }
 .cf-actions { display: flex; gap: 8px; margin-top: 12px; }
+.cf-cand { margin: 8px 0 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.cf-cand h4, .cf-sub-h { margin: 0 0 4px; font-size: 0.9rem; }
+.cf-sub-h { margin-top: 12px; }
+.cf-mark { display: flex; gap: 6px; margin-top: 4px; }
+.cf-mark .btn { padding: 2px 8px; font-size: 0.78rem; }
