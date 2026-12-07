@@ -146,35 +146,39 @@ class Cashflow {
                                       'override' => $set['proj'][$pj['name']] ?? null];
         }
 
-        // 分類順序：逐筆標記 > 專案強制指定 > 專案自動／分類／子分類規則。
-        // 單筆金額超過門檻的不會自動算一次性，只會列在「待確認」，由你決定。
-        $oneList = []; $candidates = []; $markedDaily = [];
+        // 每一筆交易（最近幾個完整月份、不含壽險）：先算「規則」說它是不是一次性，再套上逐筆標記。
+        // 分類順序：逐筆標記 > 專案強制指定 > 專案自動／分類／子分類規則。金額門檻只用來在畫面上挑出「待確認」，不會自動歸類。
+        $itemsByTx = [];
+        foreach ($sheet['items'] ?? [] as $it) {
+            if (count($itemsByTx[$it[0]] ?? []) < 8) $itemsByTx[$it[0]][] = $it[1];
+        }
+        $txs = [];
         foreach ($sheet['rows'] as $r) {
             $m = substr($r[1], 0, 7);
             if (!isset($byM[$m])) continue;
             if ($r[5] === '壽險') { $loggedIns[$m] += $r[8]; continue; }
             $id = (string)$r[0]; $proj = $r[9] ?? ''; $k = $key($r);
             $mark = $marks[$id] ?? null;
-            $reason = null; $forcedDaily = $mark === 'daily';
-            if ($mark === 'one') $reason = '你標記為一次性';
-            if (!$reason && !$forcedDaily && $proj !== '' && isset($projInfo[$proj])) {
+            $rule = null; $projDaily = false;
+            if ($proj !== '' && isset($projInfo[$proj])) {
                 $pi = $projInfo[$proj];
-                if ($pi['override'] === 'daily') $forcedDaily = true;
-                elseif (($pi['override'] ?? $pi['auto']) === 'one') $reason = '專案：' . $proj;
+                if ($pi['override'] === 'daily') $projDaily = true;
+                elseif (($pi['override'] ?? $pi['auto']) === 'one') $rule = '專案：' . $proj;
             }
-            if (!$reason && !$forcedDaily) {
-                if (in_array($r[4], $set['cats'], true)) $reason = $r[4];
-                elseif (in_array($k, $set['subs'], true)) $reason = $r[5] !== '' ? $r[5] : $r[4];
+            if (!$rule && !$projDaily) {
+                if (in_array($r[4], $set['cats'], true)) $rule = $r[4];
+                elseif (in_array($k, $set['subs'], true)) $rule = $r[5] !== '' ? $r[5] : $r[4];
             }
-            $row = ['id' => $id, 'date' => $r[1], 'store' => $r[2], 'cat' => $k, 'amount_jpy' => $r[8]];
-            if ($reason) { $oneM[$m] += $r[8]; $oneList[] = $row + ['reason' => $reason, 'marked' => $mark === 'one']; continue; }
-            $byM[$m] += $r[8];
-            if ($mark === 'daily') $markedDaily[] = $row;
-            elseif ($set['big_tx'] > 0 && $r[8] >= $set['big_tx'] && !in_array($k, $set['exempt'], true)) $candidates[] = $row;
+            $one = $mark === 'one' ? true : ($mark === 'daily' ? false : $rule !== null);
+            if ($one) $oneM[$m] += $r[8]; else $byM[$m] += $r[8];
+            $txs[] = [
+                'id' => $id, 'date' => $r[1], 'store' => $r[2], 'sum' => $r[3], 'cat' => $k, 'proj' => $proj,
+                'amount_jpy' => $r[8], 'rule' => $rule, 'mark' => $mark,
+                'exempt' => in_array($k, $set['exempt'], true),
+                'items' => $itemsByTx[$id] ?? [],
+            ];
         }
-        usort($oneList, fn($a, $b) => $b['amount_jpy'] <=> $a['amount_jpy']);
-        usort($candidates, fn($a, $b) => $b['amount_jpy'] <=> $a['amount_jpy']);
-        usort($markedDaily, fn($a, $b) => $b['amount_jpy'] <=> $a['amount_jpy']);
+        usort($txs, fn($a, $b) => $b['amount_jpy'] <=> $a['amount_jpy']);
         $living = $use ? array_sum($byM) / count($use) : null;
         $oneAvg = $use ? array_sum($oneM) / count($use) : 0;
         if (!$use) $warn[] = '記帳表還沒有完整月份，無法算每月支出。';
@@ -201,9 +205,7 @@ class Cashflow {
             'holdings' => $holdings, 'unpriced' => $unpriced,
             'spend' => [
                 'living_jpy' => $living, 'months' => $use, 'by_month' => $byM,
-                'oneoff_avg_jpy' => $oneAvg, 'oneoff_by_month' => $oneM, 'oneoff_list' => array_slice($oneList, 0, 40), 'oneoff_n' => count($oneList),
-                'candidates' => array_slice($candidates, 0, 40), 'candidates_n' => count($candidates), 'candidates_jpy' => array_sum(array_column($candidates, 'amount_jpy')),
-                'marked_daily' => $markedDaily,
+                'oneoff_avg_jpy' => $oneAvg, 'oneoff_by_month' => $oneM, 'txs' => $txs,
                 'big_tx' => $set['big_tx'],
                 'rules' => ['settings' => $set, 'defaults' => $defaults, 'is_default' => !$saved,
                             'pairs' => array_values($pairs), 'projects' => array_values($projInfo)],

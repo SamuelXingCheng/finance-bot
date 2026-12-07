@@ -19,8 +19,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'mark_tx') {
         $mode = (string)($_POST['mode'] ?? '');
         $ok = CashflowSettings::mark($uid, (string)($_POST['tx'] ?? ''), $mode === 'clear' ? null : $mode);
+        if (!empty($_POST['ajax'])) { header('Content-Type: application/json'); echo json_encode(['ok' => $ok]); exit; }
         if (!$ok) flash('標記失敗', 'error');
-        redirect('cashflow.php?o=1#c-one-card');
+        redirect('cashflow.php#c-one-card');
     } elseif ($action === 'reset_oneoff') {
         CashflowSettings::reset($uid);
         flash('已還原預設規則');
@@ -94,8 +95,20 @@ page_header('現金流｜資產管理'); ?>
         <p class="muted small" id="c-cand-help"></p>
         <ul class="cf-list" id="c-cand"></ul>
       </div>
-      <details class="cf-details" <?= isset($_GET['o']) ? 'open' : '' ?>><summary id="c-one-sum">明細</summary><ul class="cf-list" id="c-one-list"></ul>
-        <h4 class="cf-sub-h" id="c-md-title" hidden>你標記為日常的</h4><ul class="cf-list" id="c-md-list"></ul></details>
+      <details class="cf-details" id="c-pick">
+        <summary id="c-pick-sum">逐筆挑選</summary>
+        <p class="muted small">最近幾個完整月份的每一筆交易（不含保費），每一筆都可以單獨標成一次性或日常，不限金額和分類。標記馬上生效，優先於下面的規則。</p>
+        <div class="cf-filter">
+          <input class="input" type="search" id="c-q" placeholder="搜尋店家、品項、分類" autocomplete="off">
+          <select class="input" id="c-f-cat" aria-label="分類"><option value="">全部分類</option></select>
+          <select class="input" id="c-f-state" aria-label="狀態">
+            <option value="">全部</option><option value="one">一次性</option><option value="cand">待確認</option><option value="marked">我標記的</option>
+          </select>
+          <select class="input" id="c-f-sort" aria-label="排序"><option value="amt">金額大到小</option><option value="date">日期新到舊</option></select>
+        </div>
+        <ul class="cf-list" id="c-tx-list"></ul>
+        <button type="button" class="btn btn-ghost btn-sm" id="c-more" hidden>顯示更多</button>
+      </details>
       <details class="cf-details" id="c-rules">
         <summary>分類規則設定<?= $rules['is_default'] ? '（目前是預設）' : '（已自訂）' ?></summary>
         <form method="post" class="cf-rules">
@@ -292,37 +305,80 @@ page_header('現金流｜資產管理'); ?>
       $('c-proj-note').textContent = custom !== null ? '增值假設每年 ' + custom + '%' : '增值用各檔歷史年增率';
     }
 
+    // ---- 逐筆挑選 ----
+    var TX = D.spend.txs, reserveCustom = false, shownMax = 40;
+    try { var rc = localStorage.getItem('cf-oneoff'); reserveCustom = rc !== null && rc !== '' && !isNaN(+rc); } catch (e) {}
+    var eff = function (t) { return t.mark === 'one' ? true : (t.mark === 'daily' ? false : t.rule !== null); };
+    var isCand = function (t) { return D.spend.big_tx > 0 && !eff(t) && !t.mark && !t.exempt && t.amount_jpy >= D.spend.big_tx; };
+    function recompute() {
+      var n = D.spend.months.length; if (!n) return;
+      var one = 0, daily = 0;
+      TX.forEach(function (t) { if (eff(t)) one += t.amount_jpy; else daily += t.amount_jpy; });
+      oneAvg = one / n; living = daily / n;
+      if (!reserveCustom) reserve = oneAvg;
+    }
+    function rowHtml(t) {
+      var one = eff(t);
+      var badge = one ? '<span class="tag tag-warn">一次性' + (t.mark === 'one' ? '・你標記' : '・' + esc(t.rule || '')) + '</span>' : (t.mark === 'daily' ? '<span class="tag">日常・你標記</span>' : '');
+      var items = t.items.length ? '品項：' + t.items.join('、') : (t.sum || '');
+      var btn = function (mode, label) { return '<button type="button" class="btn btn-ghost btn-sm" data-tx="' + esc(t.id) + '" data-mode="' + mode + '">' + label + '</button>'; };
+      var btns = t.id ? (one ? btn('daily', '改算日常') : btn('one', '算一次性')) + (t.mark ? btn('clear', '取消標記') : '') : '';
+      return '<li class="cf-row cf-tx"><div class="cf-name"><div class="cf-store">' + esc(t.store || '—') + ' ' + badge + '</div>' +
+        '<div class="muted small">' + esc(t.date) + '・' + esc(t.cat) + (t.proj ? '・專案：' + esc(t.proj) : '') + '</div>' +
+        (items ? '<div class="muted small cf-items">' + esc(items) + '</div>' : '') +
+        (btns ? '<div class="cf-mark">' + btns + '</div>' : '') + '</div><strong>' + yen(t.amount_jpy) + '</strong></li>';
+    }
+    function renderTx() {
+      // 待確認：超過門檻、規則沒有歸為一次性、也還沒標記過的
+      var cd = TX.filter(isCand), cdSum = cd.reduce(function (s, t) { return s + t.amount_jpy; }, 0);
+      $('c-cand-box').hidden = !cd.length;
+      if (cd.length) {
+        $('c-cand-title').textContent = '待確認的大額支出（' + cd.length + ' 筆，共 ' + yen(cdSum) + '）';
+        $('c-cand-help').textContent = '單筆超過 ' + yen(D.spend.big_tx) + '，目前算在日常支出裡。是一次性的（例如家電、年費）按「算一次性」，會移到上面的預留；確定是日常的按「算日常」，之後不再提醒。';
+        $('c-cand').innerHTML = cd.slice(0, 30).map(function (t) {
+          var items = t.items.length ? '品項：' + t.items.join('、') : (t.sum || '');
+          var btn = function (mode, label) { return '<button type="button" class="btn btn-ghost btn-sm" data-tx="' + esc(t.id) + '" data-mode="' + mode + '">' + label + '</button>'; };
+          return '<li class="cf-row cf-tx"><div class="cf-name"><div class="cf-store">' + esc(t.store || '—') + '</div><div class="muted small">' + esc(t.date) + '・' + esc(t.cat) + (t.proj ? '・專案：' + esc(t.proj) : '') + '</div>' +
+            (items ? '<div class="muted small cf-items">' + esc(items) + '</div>' : '') + '<div class="cf-mark">' + btn('one', '算一次性') + btn('daily', '算日常') + '</div></div><strong>' + yen(t.amount_jpy) + '</strong></li>';
+        }).join('') + (cd.length > 30 ? '<li class="muted small">還有 ' + (cd.length - 30) + ' 筆，到下面的「逐筆挑選」看。</li>' : '');
+      }
+      // 逐筆挑選
+      var q = $('c-q').value.trim().toLowerCase(), fc = $('c-f-cat').value, fs = $('c-f-state').value, so = $('c-f-sort').value;
+      var list = TX.filter(function (t) {
+        if (fc && t.cat !== fc) return false;
+        if (fs === 'one' && !eff(t)) return false;
+        if (fs === 'cand' && !isCand(t)) return false;
+        if (fs === 'marked' && !t.mark) return false;
+        if (q && (t.store + ' ' + t.sum + ' ' + t.items.join(' ') + ' ' + t.cat + ' ' + t.proj + ' ' + t.date).toLowerCase().indexOf(q) < 0) return false;
+        return true;
+      });
+      if (so === 'date') list = list.slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : b.amount_jpy - a.amount_jpy; });
+      var nOne = TX.filter(eff).length;
+      $('c-pick-sum').textContent = '逐筆挑選（共 ' + TX.length + ' 筆，其中 ' + nOne + ' 筆算一次性）';
+      $('c-tx-list').innerHTML = list.slice(0, shownMax).map(rowHtml).join('') || '<li class="muted small">沒有符合的交易。</li>';
+      $('c-more').hidden = list.length <= shownMax;
+      $('c-more').textContent = '顯示更多（還有 ' + (list.length - shownMax) + ' 筆）';
+    }
+    function setMark(id, mode) {
+      var t = TX.filter(function (x) { return x.id === id; })[0]; if (!t) return;
+      var prev = t.mark; t.mark = mode === 'clear' ? null : mode;
+      recompute(); render(); renderLists();
+      var fd = new FormData();
+      fd.append('csrf', CSRF); fd.append('action', 'mark_tx'); fd.append('tx', id); fd.append('mode', mode); fd.append('ajax', '1');
+      fetch('cashflow.php', { method: 'POST', body: fd, credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { if (!j.ok) throw new Error('fail'); })
+        .catch(function () { t.mark = prev; recompute(); render(); renderLists(); alert('標記失敗，請重新整理頁面再試一次。'); });
+    }
+
     function renderLists() {
     // ---- 一次性大額支出 ----
-    var ol = D.spend.oneoff_list;
     $('c-one-cur').textContent = showCur === 'TWD' ? '台幣' : '日圓';
     $('c-one-in').value = Math.round(conv(reserve));
     $('c-one-note').textContent = '最近 ' + D.spend.months.length + ' 個月實際平均每月 ' + yen(oneAvg);
-    $('c-one-help').textContent = '短期的高消費不放進日常支出，免得把每月的支出推高；但它們是真的會花掉的錢，所以另外預留。填 0 代表不預留，看純日常的現金流。哪些算一次性，在下面的「分類規則設定」調整。';
+    $('c-one-help').textContent = '短期的高消費不放進日常支出，免得把每月的支出推高；但它們是真的會花掉的錢，所以另外預留。填 0 代表不預留，看純日常的現金流。哪些算一次性，可以在下面逐筆挑選，或用「分類規則設定」整批調整。';
     document.querySelectorAll('.cf-amt').forEach(function (e) { e.textContent = yen(+e.dataset.jpy); });
-    $('c-one-sum').textContent = ol.length ? '明細（' + D.spend.oneoff_n + ' 筆' + (D.spend.oneoff_n > ol.length ? '，列最大的 ' + ol.length + ' 筆' : '') + '）' : '最近沒有一次性大額支出';
-    // 每一筆右邊的按鈕：送出後整頁重新載入（分類由伺服器重算）
-    var markForm = function (id, buttons) {
-      if (!id) return '';
-      return '<form method="post" class="cf-mark"><input type="hidden" name="csrf" value="' + esc(CSRF) + '"><input type="hidden" name="action" value="mark_tx"><input type="hidden" name="tx" value="' + esc(id) + '">' +
-        buttons.map(function (b) { return '<button class="btn btn-ghost btn-sm" name="mode" value="' + b[0] + '">' + b[1] + '</button>'; }).join('') + '</form>';
-    };
-    var txRow = function (o, sub, buttons) {
-      return '<li class="cf-row cf-tx"><div class="cf-name">' + esc(o.store || '—') + '<div class="muted small">' + esc(o.date) + '・' + esc(sub) + '</div>' + markForm(o.id, buttons) + '</div><strong>' + yen(o.amount_jpy) + '</strong></li>';
-    };
-    $('c-one-list').innerHTML = ol.map(function (o) {
-      return txRow(o, o.reason, o.marked ? [['clear', '取消標記']] : [['daily', '改算日常']]);
-    }).join('');
-    var cd = D.spend.candidates;
-    $('c-cand-box').hidden = !cd.length;
-    if (cd.length) {
-      $('c-cand-title').textContent = '待確認的大額支出（' + D.spend.candidates_n + ' 筆，共 ' + yen(D.spend.candidates_jpy) + '）';
-      $('c-cand-help').textContent = '單筆超過 ' + yen(D.spend.big_tx) + '。這些現在算在日常支出裡；你決定哪些是一次性的（例如家電、年費），按「算一次性」就會移到上面的預留。確定是日常的按「算日常」，之後不再提醒。';
-      $('c-cand').innerHTML = cd.map(function (o) { return txRow(o, o.cat, [['one', '算一次性'], ['daily', '算日常']]); }).join('');
-    }
-    var md = D.spend.marked_daily;
-    $('c-md-title').hidden = !md.length;
-    $('c-md-list').innerHTML = md.map(function (o) { return txRow(o, o.cat, [['clear', '取消標記']]); }).join('');
+    renderTx();
 
     // ---- 收入清單 ----
     var incHtml = D.incomes.map(function (i) {
@@ -399,9 +455,19 @@ page_header('現金流｜資產管理'); ?>
       try { localStorage.setItem('cf-cur', showCur); } catch (er) {}
       syncCur(); render(); renderLists();
     });
+    $('c-one-card').addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-tx]'); if (b) setMark(b.dataset.tx, b.dataset.mode);
+    });
+    ['c-q', 'c-f-cat', 'c-f-state', 'c-f-sort'].forEach(function (id) {
+      $(id).addEventListener(id === 'c-q' ? 'input' : 'change', function () { shownMax = 40; renderTx(); });
+    });
+    $('c-more').addEventListener('click', function () { shownMax += 40; renderTx(); });
+    var cats = {}; TX.forEach(function (t) { cats[t.cat] = 1; });
+    Object.keys(cats).sort().forEach(function (c) { var o = document.createElement('option'); o.value = c; o.textContent = c; $('c-f-cat').appendChild(o); });
     $('c-one-in').addEventListener('input', function () {
       var v = this.value === '' ? 0 : +this.value;
       if (isNaN(v) || v < 0) return;
+      reserveCustom = true;
       reserve = showCur === 'TWD' ? v * D.twd_jpy : v;
       try { localStorage.setItem('cf-oneoff', String(reserve)); } catch (e) {}
       render();
@@ -409,6 +475,7 @@ page_header('現金流｜資產管理'); ?>
       var keep = $('c-one-in').value; renderLists(); $('c-one-in').value = keep;
     });
     $('c-one-reset').addEventListener('click', function () {
+      reserveCustom = false;
       reserve = oneAvg;
       try { localStorage.removeItem('cf-oneoff'); } catch (e) {}
       render(); renderLists();
