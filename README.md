@@ -53,6 +53,21 @@
 
 ## 部署
 
+### 自動部署（GitHub Actions）
+
+合併到 `master` 後，`.github/workflows/deploy.yml` 會用 FTP 把有變動的檔案上傳到主機，不用再手動傳。第一次要在 GitHub repo 的 Settings → Secrets and variables → Actions 新增四個 secret：
+
+| 名稱 | 填什麼 |
+| --- | --- |
+| `FTP_SERVER` | FTP 主機位址（不要加 `ftp://`） |
+| `FTP_USERNAME` | FTP 帳號 |
+| `FTP_PASSWORD` | FTP 密碼 |
+| `FTP_SERVER_DIR` | 網站在主機上的資料夾，結尾要有 `/`，例如 `finance-bot/` |
+
+不會上傳：`.env`、`.htaccess`、`sql/`、`*.md`、`.github/`。主機上原本的 `.env` 和 `.htaccess` 不會被覆蓋，repo 裡沒有的舊檔案也不會被刪掉。要重新部署，到 Actions → 部署到主機 → Run workflow。
+
+### 手動部署
+
 全部是 PHP 頁面，不需要 Node.js，也不需要打包。把整個倉庫（`.git` 除外）用 SFTP 或 rsync 傳到主機的網站資料夾即可，例如：
 
 ```bash

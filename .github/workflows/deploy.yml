@@ -1,0 +1,47 @@
+# 合併到 master 後，自動用 FTP 把網站上傳到主機。
+# 需要在 GitHub repo 的 Settings > Secrets and variables > Actions 設定：
+#   FTP_SERVER      主機位址，例如 ftp.example.com（不要加 ftp://）
+#   FTP_USERNAME    FTP 帳號
+#   FTP_PASSWORD    FTP 密碼
+#   FTP_SERVER_DIR  網站在主機上的資料夾，結尾要有斜線，例如 finance-bot/
+#
+# 只會上傳有變動的檔案（記錄在主機上的 .ftp-deploy-sync-state.json）。
+# 第一次會把下面沒排除的檔案全部上傳一次；不會刪掉主機上原本就有、但 repo 裡沒有的檔案。
+# 主機上的 .env、.htaccess 不會被上傳或覆蓋。
+
+name: 部署到主機
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ftp-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 用 FTP 上傳
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          server-dir: ${{ secrets.FTP_SERVER_DIR }}
+          exclude: |
+            **/.git*
+            **/.git*/**
+            .github/**
+            .env
+            .env.*
+            .htaccess
+            **/*.sql
+            sql/**
+            **/*.md
+            .DS_Store
